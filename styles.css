@@ -287,6 +287,13 @@ body.app-mobile {
   overflow-y: auto;
 }
 
+.sidebar-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .sidebar-footer {
   margin-top: auto;
   padding-top: 18px;
@@ -5811,10 +5818,16 @@ select:not([multiple]) {
   .sidebar-shell {
     min-height: 0;
     height: 100dvh;
-    padding: 18px 12px max(96px, calc(24px + env(safe-area-inset-bottom)));
+    padding: 18px 12px 0;
+    gap: 16px;
+    overflow: hidden;
+  }
+
+  .sidebar-scroll {
     gap: 16px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    padding-bottom: max(96px, calc(24px + env(safe-area-inset-bottom)));
     -webkit-overflow-scrolling: touch;
   }
 
