@@ -159,7 +159,7 @@ const tables = [
       { name: "currency", label: "Currency", type: "select", value: "INR", options: ["INR", "USD", "EUR", "GBP", "AED", "SAR", "SGD"] },
       { name: "status", label: "Status", type: "select", options: ["Draft", "Raised", "Partly-Paid", "Paid", "Overdue", "Written-Off"] },
       { name: "counterparty", label: "Counterparty", type: "text" },
-      { name: "project_asset", label: "Project / asset", type: "text" },
+      { name: "assets", label: "Assets", type: "select" },
       { name: "due_date", label: "Due date", type: "date" },
       { name: "documents", label: "Documents", type: "text", placeholder: "Linked docs" },
     ],
@@ -1553,6 +1553,7 @@ const hierarchyAttachmentTables = new Set(["tasks", "documents", "assets", "even
 const relationFields = {
   venture: { table: "ventures", labelField: "name" },
   asset: { table: "assets", labelField: "name" },
+  assets: { table: "assets", labelField: "name", multiple: true },
   lead: { table: "people", labelField: "name" },
   primary_contact: { table: "people", labelField: "name" },
   project: { table: "projects", labelField: "name" },
@@ -1581,7 +1582,7 @@ const jsonColumnDefaults = {
   documents: { links: [], related_assets: [], related_events: [], related_transactions: [], tags: [], custom_fields: {} },
   assets: { custom_fields: {} },
   events: { participants: [], custom_fields: {} },
-  transactions: { documents: [], custom_fields: {} },
+  transactions: { documents: [], assets: [], custom_fields: {} },
 };
 
 const remoteTableColumns = {
@@ -1611,8 +1612,18 @@ const durationUnits = [
   { value: "h", label: "Hours" },
   { value: "d", label: "Days" },
 ];
+const inrExchangeRates = Object.freeze({
+  INR: 1,
+  USD: 95.52,
+  EUR: 109.04,
+  GBP: 127.93,
+  AED: 26.01,
+  SAR: 25.47,
+  SGD: 73.87,
+});
 const editableFieldTypes = ["text", "email", "tel", "number", "date", "datetime-local", "select", "textarea", "checkbox"];
 const inlinePrimaryContactFieldPrefix = "inline_primary_contact_";
+const hiddenTaskFormFields = new Set(["estimated_minutes", "direct_logged_minutes", "total_logged_minutes"]);
 const defaultFormConfig = createDefaultFormConfig();
 let activeFormConfig = cloneJson(defaultFormConfig);
 
@@ -1748,13 +1759,89 @@ function mergeFormConfig(config = {}) {
   return { version: FORM_CONFIG_VERSION, tables: defaults.tables };
 }
 
+function normalizeTableLabel(table) {
+  if (table?.key !== "documents") return table;
+  table.title = "Documents/Notes";
+  table.singular = "Document/Note";
+  return table;
+}
+
+function normalizeTableConfig(table) {
+  normalizeTableLabel(table);
+  if (table?.key === "tasks") {
+    table.fields = (table.fields ?? [])
+      .filter((field) => !hiddenTaskFormFields.has(field.name))
+      .map((field) => {
+        if (field.name === "venture") {
+          return { ...field, label: "Venture", type: "select", required: true, enabled: true };
+        }
+        if (field.name === "depends_on") {
+          return { ...field, label: "Depends on task", type: "select", enabled: true };
+        }
+        return field;
+      });
+  }
+  if (table?.key === "assets") {
+    const fields = table.fields ?? [];
+    const ventureField = fields.find((field) => field.name === "venture") ?? {
+      name: "venture",
+      label: "Venture",
+      type: "select",
+      required: true,
+      enabled: true,
+    };
+    const normalizedVentureField = {
+      ...ventureField,
+      label: "Venture",
+      type: "select",
+      required: true,
+      enabled: true,
+    };
+    const withoutVenture = fields.filter((field) => field.name !== "venture");
+    const projectIndex = withoutVenture.findIndex((field) => field.name === "project");
+    const insertIndex = projectIndex >= 0 ? projectIndex : Math.min(1, withoutVenture.length);
+    table.fields = [
+      ...withoutVenture.slice(0, insertIndex),
+      normalizedVentureField,
+      ...withoutVenture.slice(insertIndex),
+    ];
+  }
+  if (table?.key === "transactions") {
+    const fields = table.fields ?? [];
+    const withoutProjectAsset = fields.filter((field) => field.name !== "project_asset");
+    const hasAssetsField = withoutProjectAsset.some((field) => field.name === "assets");
+    const assetField = hasAssetsField
+      ? null
+      : {
+        name: "assets",
+        label: "Assets",
+        type: "select",
+        enabled: true,
+      };
+    table.fields = (hasAssetsField ? withoutProjectAsset : (() => {
+      const documentIndex = withoutProjectAsset.findIndex((field) => field.name === "documents");
+      const insertIndex = documentIndex >= 0 ? documentIndex : withoutProjectAsset.length;
+      return [
+        ...withoutProjectAsset.slice(0, insertIndex),
+        assetField,
+        ...withoutProjectAsset.slice(insertIndex),
+      ];
+    })()).map((field) => field.name === "assets"
+      ? { ...field, label: "Assets", type: "select", enabled: true }
+      : field);
+  }
+  return table;
+}
+
 function applyFormConfig(config = activeFormConfig) {
   activeFormConfig = mergeFormConfig(config);
+  activeFormConfig.tables.forEach(normalizeTableConfig);
   const configTables = new Map(activeFormConfig.tables.map((table) => [table.key, table]));
 
   tables.forEach((table) => {
     const tableConfig = configTables.get(table.key);
     if (!tableConfig) return;
+    normalizeTableConfig(tableConfig);
     table.title = tableConfig.title;
     table.singular = tableConfig.singular;
     table.summary = tableConfig.summary;
@@ -1763,7 +1850,9 @@ function applyFormConfig(config = activeFormConfig) {
 }
 
 function getVisibleFields(table) {
-  return (table.fields ?? []).filter((field) => field.enabled !== false);
+  return (table.fields ?? [])
+    .filter((field) => field.enabled !== false)
+    .filter((field) => !(table.key === "tasks" && hiddenTaskFormFields.has(field.name)));
 }
 
 async function loadFormConfigFromSupabase() {
@@ -2248,6 +2337,12 @@ function mapRecordToSupabase(tableKey, record) {
   if (canArchiveRecord(tableKey) && Object.hasOwn(normalized, "archived")) {
     customFields.archived = Boolean(normalized.archived);
     delete normalized.archived;
+  }
+  if (tableKey === "transactions" && Object.hasOwn(normalized, "assets")) {
+    customFields.assets = Array.isArray(normalized.assets)
+      ? normalized.assets.map((value) => String(value ?? "").trim()).filter(Boolean)
+      : String(normalized.assets ?? "").split(",").map((value) => value.trim()).filter(Boolean);
+    delete normalized.assets;
   }
   normalized.custom_fields = customFields;
   if (tableKey === "documents") {
@@ -2915,6 +3010,11 @@ function getRelationOptions(fieldName, currentTableKey, record = null) {
           return String(row.project ?? "") === hierarchy.project;
         }
 
+        if (currentTableKey === "transactions" && fieldName === "assets") {
+          if (!hierarchy.project) return false;
+          return String(row.project ?? "") === hierarchy.project;
+        }
+
         return true;
       })
       .filter((row) => !((fieldName === "parent_task" || fieldName === "depends_on") && currentTableKey === "tasks" && row.id === record?.id))
@@ -2977,7 +3077,10 @@ function getLinkedRecordsFromDocumentLinks(documentRecord, targetTableKey) {
 function getLinkedTransactionsForAsset(assetValue) {
   const normalizedAsset = String(assetValue ?? "").trim();
   if (!normalizedAsset) return [];
-  return (data.transactions ?? []).filter((row) => String(row?.project_asset ?? "").trim() === normalizedAsset);
+  return (data.transactions ?? []).filter((row) => {
+    const selectedAssets = Array.isArray(row?.assets) ? row.assets.map(String) : [];
+    return selectedAssets.includes(normalizedAsset) || String(row?.project_asset ?? "").trim() === normalizedAsset;
+  });
 }
 
 function getLinkedDocumentsForTransactions(transactionRows = []) {
@@ -3035,7 +3138,10 @@ function getLinkedAssetsForDocument(documentRecord) {
 
   (Array.isArray(documentRecord?.related_assets) ? documentRecord.related_assets : []).forEach(addAsset);
   getLinkedRecordsFromDocumentLinks(documentRecord, "assets").forEach((row) => addAsset(row.name));
-  getLinkedTransactionsForDocument(documentRecord).forEach((row) => addAsset(row.project_asset));
+  getLinkedTransactionsForDocument(documentRecord).forEach((row) => {
+    (Array.isArray(row?.assets) ? row.assets : []).forEach(addAsset);
+    addAsset(row.project_asset);
+  });
 
   return Array.from(assetMap.values());
 }
@@ -3388,6 +3494,29 @@ function getRecordConnections(tableKey, record) {
   }
 
   if (tableKey === "transactions") {
+    const linkedAssetNames = [
+      ...(Array.isArray(row?.assets) ? row.assets : []),
+      row?.project_asset,
+    ]
+      .map((value) => String(value ?? "").trim())
+      .filter(Boolean);
+    addConnection(
+      "assets",
+      linkedAssetNames
+        .map((assetName) => {
+          const assetRow = (data.assets ?? []).find((item) => String(item.name ?? "").trim() === assetName) ?? null;
+          if (!assetRow) return null;
+          return {
+            label: getRecordReferenceLabel("assets", assetRow),
+            tableKey: "assets",
+            id: assetRow.id,
+            row: assetRow,
+          };
+        })
+        .filter(Boolean),
+      "assets",
+      "linked",
+    );
     addConnection(
       "documents",
       getLinkedDocumentsForRecord("transactions", rowLabel).map((item) => ({
@@ -4100,6 +4229,12 @@ function renderRecordDetail(table, record) {
   const renderDetailFieldValue = (field, display) => {
     if (field.name === "file_ref") {
       const visitUrl = getRecordVisitUrl(record);
+      if (visitUrl) {
+        return `<a class="detail-field-link" href="${escapeHtml(visitUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(display)}</a>`;
+      }
+    }
+    if (field.name === "calendar_ref") {
+      const visitUrl = getCalendarRefVisitUrl(record);
       if (visitUrl) {
         return `<a class="detail-field-link" href="${escapeHtml(visitUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(display)}</a>`;
       }
@@ -5253,10 +5388,22 @@ function openGanttRecord(tableKey, recordId) {
   openRecordDetail(tableKey, recordId, { preserveNav: true });
 }
 
+function jumpGanttToRecord(tableKey, recordId, startDate) {
+  if (!tableKey || !recordId) return;
+  setGanttVisibleTable(tableKey);
+  const nextStart = getDateAtDayStart(startDate);
+  if (nextStart) {
+    setGanttWeekStart(nextStart);
+  }
+  syncGanttUrl(getGanttWeekStart());
+  renderHeroPanel();
+}
+
 globalThis.shiftGanttWindow = shiftGanttWindow;
 globalThis.jumpGanttMonth = jumpGanttMonth;
 globalThis.resetGanttToday = resetGanttToday;
 globalThis.openGanttRecord = openGanttRecord;
+globalThis.jumpGanttToRecord = jumpGanttToRecord;
 
 function getGanttViewHref(startDate) {
   const url = new URL(window.location.href);
@@ -5612,11 +5759,11 @@ function renderGanttChart() {
       )
     : Array.from({ length: 7 }, (_, index) => addDays(windowStart, index));
   const windowEnd = visibleDays[visibleDays.length - 1];
-  const todayIndex = visibleDays.findIndex((day) => getDateOnlyKey(day.toISOString()) === getTodayKey());
+  const todayIndex = visibleDays.findIndex((day) => getLocalDateKey(day) === getTodayKey());
   const dateRangeLabel = ganttScale === "month"
     ? windowStart.toLocaleString("en-GB", { month: "long", year: "numeric" })
     : `${visibleDays[0].toLocaleString("en-GB", { month: "short", day: "numeric" })} - ${windowEnd.toLocaleString("en-GB", { month: "short", day: "numeric", year: "numeric" })}`;
-  const weekStartKey = getDateOnlyKey(windowStart.toISOString());
+  const weekStartKey = getLocalDateKey(windowStart);
   const columnLineStyle = (rowCount) => `--gantt-days: ${visibleDays.length}; --gantt-today-index: ${Math.max(todayIndex, 0)}; --gantt-row-count: ${Math.max(rowCount, 1)}; --gantt-has-today:${todayIndex >= 0 ? 1 : 0};`;
   const getVisibleSpan = (start, end) => {
     if (!start || !end || end < windowStart || start > windowEnd) return null;
@@ -5732,11 +5879,18 @@ function renderGanttChart() {
       </div>
       <div class="gantt-workstream-list">
         ${rows.map((row) => `
-          <div class="gantt-workstream-item${row.depth ? " is-subtask" : ""}" style="${row.depth ? `--gantt-indent:${row.depth};` : ""}">
+          <button
+            class="gantt-workstream-item${row.depth ? " is-subtask" : ""}"
+            type="button"
+            data-gantt-jump="${escapeHtml(row.id ?? "")}"
+            data-gantt-table="${escapeHtml(row.tableKey ?? "")}"
+            data-gantt-start="${escapeHtml(row.start ? getLocalDateKey(row.start) : "")}"
+            style="${row.depth ? `--gantt-indent:${row.depth};` : ""}"
+          >
             <span class="gantt-dot ${row.color ? `gantt-dot-${row.color}` : ""}"></span>
             <strong>${escapeHtml(row.key)}</strong>
             <span>${escapeHtml(row.label)}</span>
-          </div>
+          </button>
         `).join("")}
       </div>
     </section>
@@ -5797,7 +5951,7 @@ function renderGanttChart() {
           <main class="gantt-timeline">
             <div class="gantt-timeline-days">
               ${visibleDays.map((day) => {
-                const isToday = getDateOnlyKey(day.toISOString()) === getTodayKey();
+                const isToday = getLocalDateKey(day) === getTodayKey();
                 const label = ganttScale === "month"
                   ? `${day.getDate()} ${day.toLocaleString("en-GB", { month: "short" })}`
                   : `${day.toLocaleString("en-GB", { weekday: "short" })} ${day.getDate()} ${day.toLocaleString("en-GB", { month: "short" })}`;
@@ -5972,19 +6126,23 @@ function getTransactionNumericValue(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function formatTransactionTotalByCurrency(rows) {
-  const totals = new Map();
+function formatIndianCurrencyNumber(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "";
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.round(numeric));
+}
 
-  rows.forEach((row) => {
-    const currency = getCurrencyDisplay(row.currency || "INR") || "INR";
-    const amount = getTransactionNumericValue(row.amount);
-    if (!amount) return;
-    totals.set(currency, (totals.get(currency) ?? 0) + amount);
-  });
+function getTransactionAmountInInr(row) {
+  const amount = getTransactionNumericValue(row?.amount);
+  if (!amount) return 0;
+  const currency = String(row?.currency || "INR").toUpperCase();
+  const rate = inrExchangeRates[currency] ?? 1;
+  return amount * rate;
+}
 
-  return Array.from(totals.entries())
-    .map(([currency, total]) => `${currency} ${formatIndianNumber(total)}`)
-    .join(" · ");
+function formatTransactionTotalInInr(rows) {
+  const total = rows.reduce((sum, row) => sum + getTransactionAmountInInr(row), 0);
+  return `Rs ${formatIndianCurrencyNumber(total) || "0"}`;
 }
 
 function getStatusClassName(status) {
@@ -6141,9 +6299,14 @@ function renderSerialNumber(value) {
   return `<span class="record-serial">${escapeHtml(String(value))}</span>`;
 }
 
-function getRecordVisitUrl(record) {
-  const raw = String(record?.file_ref ?? "").trim();
+function normalizeVisitUrl(rawValue, { allowBareText = false } = {}) {
+  const raw = String(rawValue ?? "").trim();
   if (!raw) return "";
+  const looksLikeUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw)
+    || /^www\./i.test(raw)
+    || raw.includes(".")
+    || raw.includes("/");
+  if (!allowBareText && !looksLikeUrl) return "";
   try {
     return new URL(raw).toString();
   } catch {
@@ -6153,6 +6316,14 @@ function getRecordVisitUrl(record) {
       return "";
     }
   }
+}
+
+function getCalendarRefVisitUrl(record) {
+  return normalizeVisitUrl(record?.calendar_ref);
+}
+
+function getRecordVisitUrl(record) {
+  return normalizeVisitUrl(record?.file_ref, { allowBareText: true }) || getCalendarRefVisitUrl(record);
 }
 
 function renderRecordsBody(table, rows) {
@@ -6238,7 +6409,7 @@ function renderPeopleRecords(rows) {
               <div class="person-card-copy">
                 <strong class="person-card-name">${escapeHtml(row.name || "Unnamed")}</strong>
                 <div class="person-card-meta-row">
-                  <span class="person-card-type">${escapeHtml(formatCell("people", "type", row))}</span>
+                  <span class="person-card-type">${renderPeopleTypeBadge(formatCell("people", "type", row), "records")}</span>
                   ${renderPersonStatus(row.status || "No status")}
                 </div>
               </div>
@@ -6406,7 +6577,7 @@ function updateRecordsTable(table) {
     if (table.key === "transactions") {
       el.recordsTotalFooter.innerHTML = `
         <span>Visible amount total</span>
-        <strong>${escapeHtml(formatTransactionTotalByCurrency(rows) || "INR 0")}</strong>
+        <strong>${escapeHtml(formatTransactionTotalInInr(rows))}</strong>
       `;
       el.recordsTotalFooter.hidden = false;
     } else {
@@ -6625,7 +6796,7 @@ function renderRecordsTable(table) {
         <div id="records-total-footer" class="records-total-footer" ${table.key === "transactions" ? "" : "hidden"}>
           ${table.key === "transactions" ? `
             <span>Visible amount total</span>
-            <strong>${escapeHtml(formatTransactionTotalByCurrency(rows) || "INR 0")}</strong>
+            <strong>${escapeHtml(formatTransactionTotalInInr(rows))}</strong>
           ` : ""}
         </div>
       </div>
@@ -7958,7 +8129,7 @@ function renderField(field, record = null, currentTableKey = "") {
           <span>${label}</span>
           <details class="multi-select-dropdown">
             <summary class="multi-select-summary">${escapeHtml(summaryText)}</summary>
-            <div class="multi-select-menu">
+            <div class="multi-select-menu" data-relation-menu="${escapeHtml(field.name)}">
               ${sortedRelationOptions.map((option) => `
                 <label class="multi-select-option">
                   <input type="checkbox" name="${escapeHtml(field.name)}" value="${escapeHtml(option.value)}" ${selectedValues.includes(option.value) ? "checked" : ""} />
@@ -8011,7 +8182,7 @@ function renderField(field, record = null, currentTableKey = "") {
           <span>${label}</span>
           <details class="multi-select-dropdown">
             <summary class="multi-select-summary">${escapeHtml(summaryText)}</summary>
-            <div class="multi-select-menu">
+            <div class="multi-select-menu" data-relation-menu="${escapeHtml(field.name)}">
               ${sortedRelationOptions.map((option) => `
                 <label class="multi-select-option">
                   <input type="checkbox" name="${escapeHtml(field.name)}" value="${escapeHtml(option.value)}" ${selectedValues.includes(option.value) ? "checked" : ""} />
@@ -8260,6 +8431,13 @@ function selectDatePickerDate(field, dateKey) {
   if (label) label.textContent = formatDatePickerLabel(normalized);
   input.dispatchEvent(new Event("change", { bubbles: true }));
   setDatePickerOpen(field, false);
+  if (input.dataset.ganttDate != null && state.activeNav === "gantt") {
+    const nextStart = getDateAtDayStart(normalized);
+    if (!nextStart) return;
+    setGanttWeekStart(nextStart);
+    syncGanttUrl(nextStart);
+    renderHeroPanel();
+  }
 }
 
 function handleDatePickerChange(event) {
@@ -8448,6 +8626,70 @@ function bindHierarchyFilters(record = null) {
     parentTaskSelect.value = "";
   };
 
+  const syncTaskDependencyOptions = () => {
+    const dependencyInputs = Array.from(el.formElement?.querySelectorAll('input[name="depends_on"]') ?? []);
+    const dependencyMenu = dependencyInputs[0]?.closest(".multi-select-menu") ?? el.formElement?.querySelector('[data-relation-menu="depends_on"]');
+    const dependencySummary = dependencyMenu?.closest(".multi-select-dropdown")?.querySelector(".multi-select-summary");
+    if (!(dependencyMenu instanceof HTMLElement)) return;
+
+    const selectedDependencies = dependencyInputs
+      .filter((input) => input instanceof HTMLInputElement && input.checked)
+      .map((input) => input.value);
+    const selectedProject = projectSelect.value.trim();
+    const options = selectedProject ? sortOptionsAlpha(getRelationOptions("depends_on", state.activeTable, record)) : [];
+    dependencyMenu.innerHTML = options.map((option) => `
+      <label class="multi-select-option">
+        <input type="checkbox" name="depends_on" value="${escapeHtml(option.value)}" ${selectedDependencies.includes(option.value) ? "checked" : ""} />
+        <span>${escapeHtml(option.label)}</span>
+      </label>
+    `).join("");
+
+    if (dependencySummary instanceof HTMLElement) {
+      const selectedLabels = options
+        .filter((option) => selectedDependencies.includes(option.value))
+        .map((option) => option.label);
+      dependencySummary.textContent = selectedProject
+        ? selectedLabels.length
+          ? selectedLabels.join(", ")
+          : options.length
+            ? "Select one or more"
+            : "No tasks in selected project"
+        : "Select project first";
+    }
+  };
+
+  const syncTransactionAssetOptions = () => {
+    const assetInputs = Array.from(el.formElement?.querySelectorAll('input[name="assets"]') ?? []);
+    const assetMenu = assetInputs[0]?.closest(".multi-select-menu") ?? el.formElement?.querySelector('[data-relation-menu="assets"]');
+    const assetSummary = assetMenu?.closest(".multi-select-dropdown")?.querySelector(".multi-select-summary");
+    if (!(assetMenu instanceof HTMLElement)) return;
+
+    const selectedAssets = assetInputs
+      .filter((input) => input instanceof HTMLInputElement && input.checked)
+      .map((input) => input.value);
+    const selectedProject = projectSelect.value.trim();
+    const options = selectedProject ? sortOptionsAlpha(getRelationOptions("assets", state.activeTable, record)) : [];
+    assetMenu.innerHTML = options.map((option) => `
+      <label class="multi-select-option">
+        <input type="checkbox" name="assets" value="${escapeHtml(option.value)}" ${selectedAssets.includes(option.value) ? "checked" : ""} />
+        <span>${escapeHtml(option.label)}</span>
+      </label>
+    `).join("");
+
+    if (assetSummary instanceof HTMLElement) {
+      const selectedLabels = options
+        .filter((option) => selectedAssets.includes(option.value))
+        .map((option) => option.label);
+      assetSummary.textContent = selectedProject
+        ? selectedLabels.length
+          ? selectedLabels.join(", ")
+          : options.length
+            ? "Select one or more"
+            : "No assets in selected project"
+        : "Select project first";
+    }
+  };
+
   const syncProjectOptions = () => {
     const selectedProject = projectSelect.value.trim();
     const selectedVenture = ventureSelect.value.trim();
@@ -8470,12 +8712,16 @@ function bindHierarchyFilters(record = null) {
 
     syncTaskOptions();
     syncParentTaskOptions();
+    syncTaskDependencyOptions();
+    syncTransactionAssetOptions();
   };
 
   ventureSelect.addEventListener("change", syncProjectOptions);
   projectSelect.addEventListener("change", () => {
     syncTaskOptions();
     syncParentTaskOptions();
+    syncTaskDependencyOptions();
+    syncTransactionAssetOptions();
   });
   syncProjectOptions();
 }
@@ -9160,7 +9406,7 @@ function bindEvents() {
 
     }
 
-    const target = event.target instanceof Element ? event.target.closest("[data-gantt-shift],[data-gantt-today],[data-gantt-month-shift],[data-gantt-nav-shift],[data-gantt-open]") : null;
+    const target = event.target instanceof Element ? event.target.closest("[data-gantt-shift],[data-gantt-today],[data-gantt-month-shift],[data-gantt-nav-shift],[data-gantt-open],[data-gantt-jump]") : null;
     if (!(target instanceof HTMLElement) || state.activeNav !== "gantt") return;
 
     if (target.dataset.ganttShift) {
@@ -9188,6 +9434,15 @@ function bindEvents() {
       const tableKey = target.dataset.ganttTable;
       if (!recordId || !tableKey) return;
       openRecordDetail(tableKey, recordId, { preserveNav: true });
+      return;
+    }
+
+    if (target.dataset.ganttJump) {
+      const recordId = target.dataset.ganttJump;
+      const tableKey = target.dataset.ganttTable;
+      const startDate = target.dataset.ganttStart;
+      if (!recordId || !tableKey) return;
+      jumpGanttToRecord(tableKey, recordId, startDate);
     }
   });
 

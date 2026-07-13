@@ -776,11 +776,13 @@ select:not([multiple]) {
 }
 
 .gantt-toolbar-left {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 220px);
   align-items: center;
   gap: 14px;
   flex: 1 1 auto;
   justify-content: center;
+  min-width: 0;
 }
 
 .gantt-arrow-group {
@@ -830,12 +832,15 @@ select:not([multiple]) {
 
 .gantt-date-button {
   position: relative;
-  min-width: 166px;
+  width: 100%;
+  min-width: 0;
   justify-content: center;
+  white-space: nowrap;
 }
 
 .gantt-date-picker {
-  min-width: 166px;
+  min-width: 0;
+  width: 100%;
 }
 
 .gantt-date-picker .date-picker-trigger {
@@ -848,6 +853,9 @@ select:not([multiple]) {
   font-weight: 700;
   justify-content: center;
   gap: 10px;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .gantt-date-picker .date-picker-popover {
@@ -1030,8 +1038,8 @@ select:not([multiple]) {
 .gantt-workstream-list {
   display: grid;
   align-content: start;
-  grid-auto-rows: minmax(40px, auto);
-  gap: 6px;
+  grid-auto-rows: minmax(44px, auto);
+  gap: 10px;
   min-height: 0;
   padding: 12px 0 0 20px;
   height: 100%;
@@ -1046,11 +1054,24 @@ select:not([multiple]) {
   grid-template-columns: 12px minmax(0, 1fr);
   grid-template-rows: auto auto;
   column-gap: 12px;
-  row-gap: 2px;
-  min-height: 40px;
+  row-gap: 4px;
+  min-height: 44px;
   color: #64748b;
   font-size: 12px;
   padding-left: calc(var(--gantt-indent, 0) * 16px);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.gantt-workstream-item:hover,
+.gantt-workstream-item:focus-visible {
+  background: rgba(241, 245, 249, 0.9);
+  outline: none;
 }
 
 .gantt-workstream-item strong {
@@ -1732,6 +1753,9 @@ select:not([multiple]) {
 .records-transaction-status-badge,
 .records-venture-status-badge {
   padding: 4px 9px;
+  color: #475569;
+  border-color: rgba(71, 85, 105, 0.22);
+  background: rgba(241, 245, 249, 0.92);
 }
 
 .attention-event-badge {
@@ -1785,6 +1809,46 @@ select:not([multiple]) {
   color: #2563eb;
   border-color: rgba(37, 99, 235, 0.24);
   background: rgba(219, 234, 254, 0.92);
+}
+
+.attention-status-active,
+.records-status-active {
+  color: #1f7a35;
+  border-color: rgba(31, 122, 53, 0.24);
+  background: rgba(225, 246, 231, 0.9);
+}
+
+.attention-status-on-hold,
+.records-status-on-hold {
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.24);
+  background: rgba(254, 243, 199, 0.92);
+}
+
+.attention-status-completed,
+.records-status-completed {
+  color: #0f766e;
+  border-color: rgba(13, 148, 136, 0.22);
+  background: rgba(204, 251, 241, 0.92);
+}
+
+.attention-status-cancelled {
+  color: #6b7280;
+  border-color: rgba(107, 114, 128, 0.24);
+  background: rgba(243, 244, 246, 0.92);
+}
+
+.records-status-cancelled {
+  color: #6b7280;
+  border-color: rgba(107, 114, 128, 0.24);
+  background: rgba(243, 244, 246, 0.92);
+}
+
+.attention-status-inactive,
+.records-status-inactive {
+  color: #b42318;
+  border-color: rgba(180, 35, 24, 0.22);
+  background: rgba(254, 228, 226, 0.92);
 }
 
 .attention-event-meeting,
@@ -1853,6 +1917,12 @@ select:not([multiple]) {
   color: #2563eb;
   border-color: rgba(37, 99, 235, 0.24);
   background: rgba(219, 234, 254, 0.92);
+}
+
+.records-document-status-filed {
+  color: #0d9488;
+  border-color: rgba(13, 148, 136, 0.22);
+  background: rgba(204, 251, 241, 0.92);
 }
 
 .records-document-status-signed {
@@ -1954,6 +2024,42 @@ select:not([multiple]) {
   background: rgba(207, 250, 254, 0.92);
 }
 
+.records-document-type-invoice,
+.records-document-type-financial-statement,
+.records-document-type-mis-report {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.24);
+  background: rgba(219, 234, 254, 0.92);
+}
+
+.records-document-type-receipt,
+.records-document-type-bank-statement {
+  color: #0d9488;
+  border-color: rgba(13, 148, 136, 0.22);
+  background: rgba(204, 251, 241, 0.92);
+}
+
+.records-document-type-gst-return,
+.records-document-type-tds-challan,
+.records-document-type-income-tax-return,
+.records-document-type-roc-filing {
+  color: #ea580c;
+  border-color: rgba(234, 88, 12, 0.22);
+  background: rgba(255, 237, 213, 0.92);
+}
+
+.records-document-type-payroll-report {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.2);
+  background: rgba(220, 252, 231, 0.92);
+}
+
+.records-document-type-dashboard {
+  color: #0891b2;
+  border-color: rgba(8, 145, 178, 0.22);
+  background: rgba(207, 250, 254, 0.92);
+}
+
 .records-project-type-development,
 .records-project-type-game-development {
   color: #2563eb;
@@ -2016,6 +2122,53 @@ select:not([multiple]) {
   background: rgba(219, 234, 254, 0.92);
 }
 
+.records-project-type-bookkeeping {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.24);
+  background: rgba(219, 234, 254, 0.92);
+}
+
+.records-project-type-gst-filing,
+.records-project-type-tds-filing,
+.records-project-type-income-tax,
+.records-project-type-roc-compliance {
+  color: #ea580c;
+  border-color: rgba(234, 88, 12, 0.22);
+  background: rgba(255, 237, 213, 0.92);
+}
+
+.records-project-type-payroll {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.2);
+  background: rgba(220, 252, 231, 0.92);
+}
+
+.records-project-type-business-registration {
+  color: #0891b2;
+  border-color: rgba(8, 145, 178, 0.22);
+  background: rgba(207, 250, 254, 0.92);
+}
+
+.records-project-type-fractional-cfo,
+.records-project-type-fundraising-support,
+.records-project-type-financial-model {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.22);
+  background: rgba(237, 233, 254, 0.92);
+}
+
+.records-project-type-dashboard-setup {
+  color: #0d9488;
+  border-color: rgba(13, 148, 136, 0.22);
+  background: rgba(204, 251, 241, 0.92);
+}
+
+.records-project-type-one-time-consultation {
+  color: #ec4899;
+  border-color: rgba(236, 72, 153, 0.2);
+  background: rgba(252, 231, 243, 0.92);
+}
+
 .records-direction-receivable {
   color: #16a34a;
   border-color: rgba(22, 163, 74, 0.2);
@@ -2038,6 +2191,12 @@ select:not([multiple]) {
   color: #16a34a;
   border-color: rgba(22, 163, 74, 0.2);
   background: rgba(220, 252, 231, 0.92);
+}
+
+.records-venture-type-self {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.24);
+  background: rgba(219, 234, 254, 0.92);
 }
 
 .records-venture-type-publisher {
@@ -2074,6 +2233,30 @@ select:not([multiple]) {
   color: #b45309;
   border-color: rgba(245, 158, 11, 0.24);
   background: rgba(254, 243, 199, 0.92);
+}
+
+.records-venture-type-auditor {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.22);
+  background: rgba(237, 233, 254, 0.92);
+}
+
+.records-venture-type-partner-firm {
+  color: #ec4899;
+  border-color: rgba(236, 72, 153, 0.2);
+  background: rgba(252, 231, 243, 0.92);
+}
+
+.records-venture-type-bank {
+  color: #0891b2;
+  border-color: rgba(8, 145, 178, 0.22);
+  background: rgba(207, 250, 254, 0.92);
+}
+
+.records-venture-type-government-body {
+  color: #475569;
+  border-color: rgba(71, 85, 105, 0.22);
+  background: rgba(226, 232, 240, 0.92);
 }
 
 .records-people-type-founder,
@@ -2115,6 +2298,15 @@ select:not([multiple]) {
   color: #0d9488;
   border-color: rgba(13, 148, 136, 0.22);
   background: rgba(204, 251, 241, 0.92);
+}
+
+.records-people-type-accountant,
+.records-people-type-finance-manager,
+.records-people-type-cfo,
+.records-people-type-auditor {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.22);
+  background: rgba(237, 233, 254, 0.92);
 }
 
 .records-people-type-contractor,
@@ -2240,10 +2432,64 @@ select:not([multiple]) {
   background: rgba(204, 251, 241, 0.92);
 }
 
+.records-asset-type-chart-of-accounts,
+.records-asset-type-financial-model,
+.records-asset-type-pricing-model {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.24);
+  background: rgba(219, 234, 254, 0.92);
+}
+
+.records-asset-type-finance-dashboard,
+.records-asset-type-investor-report-pack {
+  color: #0891b2;
+  border-color: rgba(8, 145, 178, 0.22);
+  background: rgba(207, 250, 254, 0.92);
+}
+
+.records-asset-type-compliance-calendar,
+.records-asset-type-tax-planning-sheet {
+  color: #ea580c;
+  border-color: rgba(234, 88, 12, 0.22);
+  background: rgba(255, 237, 213, 0.92);
+}
+
+.records-asset-type-payroll-setup,
+.records-asset-type-budget-tracker {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.2);
+  background: rgba(220, 252, 231, 0.92);
+}
+
+.records-asset-type-registration-record,
+.records-asset-type-client-finance-folder {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.22);
+  background: rgba(237, 233, 254, 0.92);
+}
+
+.records-asset-type-sop {
+  color: #475569;
+  border-color: rgba(71, 85, 105, 0.22);
+  background: rgba(226, 232, 240, 0.92);
+}
+
 .records-asset-status-concept {
   color: #6b7280;
   border-color: rgba(107, 114, 128, 0.22);
   background: rgba(243, 244, 246, 0.92);
+}
+
+.records-asset-status-setup {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.24);
+  background: rgba(219, 234, 254, 0.92);
+}
+
+.records-asset-status-active {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.2);
+  background: rgba(220, 252, 231, 0.92);
 }
 
 .records-asset-status-in-production {
@@ -2262,6 +2508,12 @@ select:not([multiple]) {
   color: #16a34a;
   border-color: rgba(22, 163, 74, 0.2);
   background: rgba(220, 252, 231, 0.92);
+}
+
+.records-asset-status-needs-update {
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.24);
+  background: rgba(254, 243, 199, 0.92);
 }
 
 .records-asset-status-delivered {
@@ -2304,6 +2556,39 @@ select:not([multiple]) {
   color: #dc2626;
   border-color: rgba(220, 38, 38, 0.2);
   background: rgba(254, 226, 226, 0.92);
+}
+
+.records-event-client-call {
+  color: #0891b2;
+  border-color: rgba(8, 145, 178, 0.22);
+  background: rgba(207, 250, 254, 0.92);
+}
+
+.records-event-monthly-review,
+.records-event-payroll-review {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.2);
+  background: rgba(220, 252, 231, 0.92);
+}
+
+.records-event-cfo-review,
+.records-event-tax-planning {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.22);
+  background: rgba(237, 233, 254, 0.92);
+}
+
+.records-event-compliance-review,
+.records-event-auditor-coordination {
+  color: #ea580c;
+  border-color: rgba(234, 88, 12, 0.22);
+  background: rgba(255, 237, 213, 0.92);
+}
+
+.records-event-internal-review {
+  color: #475569;
+  border-color: rgba(71, 85, 105, 0.22);
+  background: rgba(226, 232, 240, 0.92);
 }
 
 .records-transaction-status-draft {
@@ -5649,8 +5934,8 @@ select:not([multiple]) {
 
   .page-view-gantt .gantt-toolbar-left {
     width: 100%;
+    grid-template-columns: auto auto minmax(0, 1fr);
     justify-content: flex-start;
-    flex-wrap: wrap;
     gap: 8px;
     margin-left: 0;
   }
@@ -5661,7 +5946,17 @@ select:not([multiple]) {
 
   .page-view-gantt .gantt-date-button {
     min-width: 0;
-    padding: 0 14px;
+    padding: 0 10px;
+  }
+
+  .page-view-gantt .gantt-date-picker .date-picker-trigger {
+    padding: 0 10px;
+    font-size: 11px;
+    gap: 6px;
+  }
+
+  .page-view-gantt .gantt-today-button {
+    padding: 0 12px;
   }
 
   .page-view-gantt .gantt-arrow-group {
@@ -5680,7 +5975,7 @@ select:not([multiple]) {
 
   .page-view-gantt .gantt-workstream-list {
     grid-auto-rows: minmax(36px, auto);
-    gap: 4px;
+    gap: 8px;
     padding-top: 10px;
   }
 
