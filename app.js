@@ -181,7 +181,7 @@ const FORM_CONFIG_VERSION = 1;
 const ADMIN_USERS_TABLE = "admin_users";
 const AUDIT_LOGS_TABLE = "app_audit_logs";
 const KEEPALIVE_TABLE = "app_keepalive_pings";
-const KEEPALIVE_INTERVAL_MS = 2 * 24 * 60 * 60 * 1000;
+const KEEPALIVE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SHARE_ROUTE_PARAM = "share";
 const REMOTE_TABLE_KEYS = new Set(tables.map((table) => table.key));
 const APP_SESSION_KEY = "vitthachittha.appAuthenticated";

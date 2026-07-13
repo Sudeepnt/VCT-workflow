@@ -1,0 +1,50 @@
+name: Supabase Heartbeat
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete heartbeat rows weekly
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '30 3 * * *' }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_URL"
+          test -n "$SUPABASE_SERVICE_ROLE_KEY"
+
+          day_of_week="$(TZ=Asia/Kolkata date +%u)"
+          if [ "$day_of_week" != "7" ] && [ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" ]; then
+            echo "Weekly cleanup runs on Sunday Asia/Kolkata. Today is $day_of_week."
+            exit 0
+          fi
+
+          curl --fail --show-error --silent \
+            -X DELETE \
+            "$SUPABASE_URL/rest/v1/app_keepalive_pings?id=not.is.null" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Prefer: return=minimal"
+
+      - name: Send daily hi
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_URL"
+          test -n "$SUPABASE_SERVICE_ROLE_KEY"
+
+          curl --fail --show-error --silent \
+            "$SUPABASE_URL/rest/v1/app_keepalive_pings" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: return=minimal" \
+            --data '{"message":"hi","source":"github-actions"}'

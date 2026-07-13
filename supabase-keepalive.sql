@@ -54,3 +54,26 @@ $$;
 
 revoke all on function public.send_keepalive_ping(text, text) from public;
 grant execute on function public.send_keepalive_ping(text, text) to anon, authenticated, service_role;
+
+create or replace function public.clear_keepalive_pings()
+returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_deleted_count integer := 0;
+begin
+  delete from public.app_keepalive_pings;
+  get diagnostics v_deleted_count = row_count;
+
+  return jsonb_build_object(
+    'ok', true,
+    'deletedCount', v_deleted_count,
+    'deletedAt', now()
+  );
+end;
+$$;
+
+revoke all on function public.clear_keepalive_pings() from public;
+grant execute on function public.clear_keepalive_pings() to service_role;
