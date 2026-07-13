@@ -8400,6 +8400,31 @@ function shiftDatePickerMonth(field, shift) {
   picker.innerHTML = renderDatePickerCalendar(input.value, field.dataset.dateMonth);
 }
 
+function getDatePickerSelectionForMonth(currentValue, monthKey) {
+  const currentKey = normalizeDateKey(currentValue) || formatLocalDateForInput();
+  const normalizedMonth = normalizeDateKey(monthKey);
+  if (!normalizedMonth) return "";
+  const year = Number(normalizedMonth.slice(0, 4));
+  const monthIndex = Number(normalizedMonth.slice(5, 7)) - 1;
+  const selectedDay = Number(currentKey.slice(8, 10));
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  const day = String(Math.min(selectedDay, lastDay)).padStart(2, "0");
+  return normalizeDateKey(`${normalizedMonth.slice(0, 7)}-${day}`);
+}
+
+function updateDatePickerValue(field, dateKey, { close = false } = {}) {
+  const normalized = normalizeDateKey(dateKey);
+  const input = field?.querySelector("[data-date-value]");
+  const label = field?.querySelector("[data-date-label]");
+  if (!(field instanceof HTMLElement) || !(input instanceof HTMLInputElement) || !normalized) return false;
+  input.value = normalized;
+  field.dataset.dateMonth = getDatePickerMonthKey(normalized);
+  if (label) label.textContent = formatDatePickerLabel(normalized);
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  if (close) setDatePickerOpen(field, false);
+  return true;
+}
+
 function jumpDatePickerMonth(field) {
   const picker = field?.querySelector("[data-date-picker]");
   const input = field?.querySelector("[data-date-value]");
@@ -8417,20 +8442,20 @@ function jumpDatePickerMonth(field) {
   const year = String(Math.min(9999, Math.max(1000, Number(yearInput.value || 1000)))).padStart(4, "0");
   const monthKey = normalizeDateKey(`${year}-${month}-01`);
   if (!monthKey) return;
-  field.dataset.dateMonth = monthKey;
+  const selectedKey = getDatePickerSelectionForMonth(input.value, monthKey);
+  if (selectedKey) {
+    updateDatePickerValue(field, selectedKey);
+  } else {
+    field.dataset.dateMonth = monthKey;
+  }
   picker.innerHTML = renderDatePickerCalendar(input.value, monthKey);
 }
 
 function selectDatePickerDate(field, dateKey) {
   const normalized = normalizeDateKey(dateKey);
   const input = field?.querySelector("[data-date-value]");
-  const label = field?.querySelector("[data-date-label]");
   if (!(field instanceof HTMLElement) || !(input instanceof HTMLInputElement) || !normalized) return;
-  input.value = normalized;
-  field.dataset.dateMonth = getDatePickerMonthKey(normalized);
-  if (label) label.textContent = formatDatePickerLabel(normalized);
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  setDatePickerOpen(field, false);
+  updateDatePickerValue(field, normalized, { close: true });
   if (input.dataset.ganttDate != null && state.activeNav === "gantt") {
     const nextStart = getDateAtDayStart(normalized);
     if (!nextStart) return;
