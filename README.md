@@ -45,6 +45,6 @@ ref to also compare screens outside the release scope.
 
 ## Task comments and schedule colors
 
-Apply `supabase/migrations/20261130133343_task_comments.sql` before deploying this frontend. Task details show append-only comments above linked records, newest first, with server timestamps displayed in IST. Earlier dependency comments remain visible without an invented date. Comments follow the existing task read permissions; the browser can only insert content, author label and task ID. It cannot update comments or supply timestamps.
+Apply `supabase/migrations/20261130133343_task_comments.sql` before deploying this frontend. Task details show comments above linked records, newest first, with server timestamps displayed in IST. Earlier dependency comments remain visible without an invented date. Comments follow the existing task read permissions; the browser can only insert content, author label and task ID. It cannot update comments or supply timestamps.
 
 Schedule tags use overdue (red), due today (amber), upcoming within seven days (blue), and future beyond seven days (purple). Completed tasks show a green Completed tag, while other task due dates show their date category; ongoing events use amber. The upcoming dashboard continues to exclude finished tasks.

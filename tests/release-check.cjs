@@ -39,7 +39,7 @@ const documents = [
   try {
     const schema = fs.readFileSync('supabase-core-schema.sql','utf8');
     for (const table of ['tasks','documents','people']) await db.exec(schema.match(new RegExp('create table if not exists public\\.'+table+' [\\s\\S]*?\\);'))[0]);
-    await db.exec("create role anon; create role authenticated;");
+    await db.exec("create role anon; create role authenticated; create role service_role;");
     await db.exec(fs.readFileSync('supabase/migrations/20261130133343_task_comments.sql', 'utf8'));
     let commentFailure = false;
     let dbWrites = 0;
@@ -54,6 +54,8 @@ const documents = [
     for (const task of tasks) await save('tasks','POST',task);
     for (const doc of documents) await save('documents','POST',doc);
     await db.exec(fs.readFileSync('supabase-task-completion.sql','utf8'));
+    await db.exec(fs.readFileSync('supabase-audit-logs.sql','utf8'));
+    await db.exec(fs.readFileSync('supabase/migrations/20261130142039_task_comment_actions.sql','utf8'));
     const sql = async (query, args) => (await db.query(query,args)).rows;
     async function openPage(isBaseline, viewport) {
       const page = await browser.newPage({viewport});
@@ -81,10 +83,10 @@ const documents = [
         const table=path.split('/').pop(), method=request.method();
         if (table === 'task_comments') {
           const taskId = url.searchParams.get('task_id')?.slice(3);
-          if (method === 'GET') return route.fulfill({json: await sql('select * from task_comments where task_id=$1 order by created_at desc,id desc', [taskId])});
-          assert.equal(method, 'POST');
+          if (method === 'GET') return route.fulfill({json: await sql('select * from task_comments where task_id=$1 order by created_at desc nulls last,id desc', [taskId])});
+          assert.ok(['POST','PATCH'].includes(method));
           if (commentFailure) return route.fulfill({status:503,json:{message:'Temporary save failure'}});
-          return route.fulfill({status:201,json:await save(table,method,request.postDataJSON())});
+          return route.fulfill({status:method==='POST'?201:200,json:await save(table,method,request.postDataJSON(),url.searchParams.get('id')?.slice(3))});
         }
         if (table==='tasks'||table==='documents'||table==='people') {
           if(method==='GET') return route.fulfill({json:await sql('select * from '+table+' order by created_at desc,id')});
@@ -92,6 +94,10 @@ const documents = [
           dbWrites++;
           const result=await save(table,method,request.postDataJSON(),url.searchParams.get('id')?.slice(3));
           return route.fulfill({status:method==='POST'?201:200,json:result});
+        }
+        if(table==='app_audit_logs') {
+          if(method==='GET') return route.fulfill({json:await sql('select * from app_audit_logs order by created_at desc')});
+          return route.fulfill({status:201,json:await save(table,method,request.postDataJSON())});
         }
         assert.ok(table in fixture,table);
         if(method==='POST') {
@@ -276,9 +282,42 @@ const documents = [
     await nav(p,'tasks');
     await p.locator('tr[data-record-id="parent"] td').first().click();
     await comments.getByText('Client: send confirmation',{exact:true}).waitFor();
-    assert.equal((await sql('select count(*)::int as count from task_comments'))[0].count,2);
+    assert.equal((await sql('select count(*)::int as count from task_comments'))[0].count,3);
     assert.equal((await sql("select custom_fields from tasks where id='parent'"))[0].custom_fields.other,'keep');
+    assert.ok(await comments.getByRole('heading',{name:'Recorded comments',exact:true}).isVisible());
+    assert.ok(await comments.getByRole('button',{name:'Refresh comments'}).locator('svg').count());
+    const editedId=await comments.locator('.task-comment-row').filter({hasText:'Client: send confirmation'}).getAttribute('data-comment-id');
+    const editedRow=comments.locator(`[data-comment-id="${editedId}"]`);
+    await editedRow.getByRole('button',{name:'Edit comment',exact:true}).click();
+    await editedRow.getByLabel('Edit comment',{exact:true}).fill('Client: confirmed <safe>');
+    commentFailure=true;
+    await editedRow.getByRole('button',{name:'Save comment',exact:true}).click();
+    await comments.getByText(/Comment change failed/).waitFor();
+    assert.equal(await editedRow.getByLabel('Edit comment',{exact:true}).inputValue(),'Client: confirmed <safe>');
+    commentFailure=false;
+    await editedRow.getByRole('button',{name:'Save comment',exact:true}).click();
+    await editedRow.locator('[data-edit-comment-form]').waitFor({state:'detached'});
+    await comments.getByText('Client: confirmed <safe>',{exact:true}).waitFor();
+    const revisedRow=comments.locator('.task-comment-row').filter({hasText:'Client: confirmed <safe>'});
+    assert.ok(await revisedRow.getByText(/Edited/).isVisible());
+    await revisedRow.getByRole('button',{name:'Delete comment',exact:true}).click();
+    await p.locator('#confirm-modal').getByRole('button',{name:'Delete',exact:true}).click();
+    await comments.getByText('Client: confirmed <safe>',{exact:true}).waitFor({state:'hidden'});
+    await comments.getByRole('button',{name:'Refresh comments'}).click();
+    const history=await sql("select action,actor_name,details from app_audit_logs where action like '%_comment' order by created_at");
+    assert.deepEqual(history.map(h=>h.action),['add_comment','add_comment','edit_comment','delete_comment']);
+    assert.equal(history[2].details.before,'Client: send confirmation');
+    assert.equal(history[2].details.after,'Client: confirmed <safe>');
+    assert.equal(history[3].details.before,'Client: confirmed <safe>');
+    assert.ok(history.every(h=>h.actor_name==='Fixture Admin'));
+    assert.equal((await sql('select count(*)::int as count from task_comments where is_deleted'))[0].count,1);
+    await assert.rejects(sql("update app_audit_logs set actor_name='changed' where action='edit_comment'"),/append-only/);
+    await nav(p,'audit');
+    await p.getByText('Edited comment',{exact:true}).waitFor();
+    await p.locator('tr').filter({hasText:'Edited comment'}).getByText('Comment history',{exact:true}).click();
+    assert.ok(await p.locator('tr').filter({hasText:'Edited comment'}).getByText('Client: confirmed <safe>',{exact:true}).isVisible());
     await nav(p,'tasks');
+    console.log('Comment edit/delete, preserved drafts on failure, original authors, server times and immutable Audit history passed.');
     const timings = await p.evaluate(() => {
       const date = n => { const d = new Date(getTodayKey() + 'T12:00:00'); d.setDate(d.getDate()+n); return getDateOnlyKey(d.toISOString()); };
       return [-1,0,1,7,8].map(n => ({task:getScheduleTiming('tasks',{due_date:date(n),status:'To-Do'}).label,event:getScheduleTiming('events',{date:date(n)}).label}));

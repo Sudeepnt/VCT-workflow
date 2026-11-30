@@ -1527,6 +1527,8 @@ const state = {
   auditLogs: [],
   auditLogsLoading: false,
   auditLogError: "",
+  taskCommentEdits: {},
+  taskCommentBusy: {},
   taskComments: {},
   taskCommentsLoading: {},
   taskCommentsError: {},
@@ -4254,7 +4256,7 @@ async function loadTaskComments(taskId) {
   state.taskCommentsLoading[taskId] = true;
   state.taskCommentsError[taskId] = "";
   try {
-    const { data: rows, error } = await supabaseClient.from("task_comments").select("*").eq("task_id", taskId).order("created_at", { ascending: false }).order("id", { ascending: false });
+    const { data: rows, error } = await supabaseClient.from("task_comments").select("*").eq("task_id", taskId).order("created_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false });
     if (error) throw error;
     state.taskComments[taskId] = rows ?? [];
   } catch (error) {
@@ -4267,22 +4269,27 @@ async function loadTaskComments(taskId) {
 
 function renderTaskComments(task) {
   const taskId = task.id;
-  const comments = state.taskComments[taskId] ?? [];
-  const legacy = String(task.dependency_comment ?? task.custom_fields?.dependency_comment ?? "").trim();
+  const comments = (state.taskComments[taskId] ?? []).filter(comment => !comment.is_deleted);
   const saving = Boolean(state.taskCommentsSaving[taskId]);
   return `<section class="detail-linked task-comments" aria-label="Task comments">
-    <div class="detail-linked-head"><h3>Comments</h3><button type="button" class="record-action-button" data-refresh-task-comments>Refresh</button></div>
+    <div class="detail-linked-head"><h3>Comments</h3><button type="button" class="record-action-button comment-refresh" data-refresh-task-comments aria-label="Refresh comments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg>Refresh</button></div>
     <form data-task-comment-form data-task-id="${escapeHtml(taskId)}" class="task-comment-form">
       <label for="task-comment-content">Add a comment</label>
       <textarea id="task-comment-content" name="comment" required maxlength="5000" rows="3" placeholder="What is pending from your team or the client?" ${saving ? "disabled" : ""}>${escapeHtml(state.taskCommentDrafts[taskId] ?? "")}</textarea>
       <button class="save-button" type="submit" ${saving ? "disabled" : ""}>${saving ? "Adding…" : "Add comment"}</button>
     </form>
     <p class="form-message" role="status">${escapeHtml(state.taskCommentsError[taskId] ?? "")}</p>
+    <h4 class="recorded-comments-heading">Recorded comments</h4>
     <div class="task-comment-list">
       ${state.taskCommentsLoading[taskId] ? '<p>Loading comments…</p>' : ""}
-      ${comments.map(comment => `<article class="task-comment-row"><time datetime="${escapeHtml(comment.created_at)}">${escapeHtml(taskCompletionFormatter.format(new Date(comment.created_at)))} IST</time><span>${escapeHtml(comment.author_label)}</span><p>${escapeHtml(comment.content)}</p></article>`).join("")}
-      ${legacy ? `<article class="task-comment-row task-comment-legacy"><span>Date not recorded</span><span title="Earlier dependency comment">User not recorded</span><p>${escapeHtml(legacy)}</p></article>` : ""}
-      ${!comments.length && !legacy && !state.taskCommentsLoading[taskId] ? '<p class="detail-empty">No comments yet.</p>' : ""}
+      ${comments.map(comment => `<article class="task-comment-row" data-comment-id="${escapeHtml(comment.id)}">
+        ${comment.created_at ? `<time datetime="${escapeHtml(comment.created_at)}">${escapeHtml(taskCompletionFormatter.format(new Date(comment.created_at)))} IST</time>` : '<span>Date not recorded</span>'}
+        <span>${escapeHtml(comment.author_label)}</span>
+        <div class="task-comment-message">
+          ${Object.hasOwn(state.taskCommentEdits,comment.id) ? `<form data-edit-comment-form="${escapeHtml(comment.id)}"><label>Edit comment<textarea aria-label="Edit comment" required maxlength="5000" rows="4">${escapeHtml(state.taskCommentEdits[comment.id])}</textarea></label><button class="record-action-button" type="submit">Save comment</button><button class="record-action-button" type="button" data-cancel-comment="${escapeHtml(comment.id)}">Cancel</button></form>` : `<p>${escapeHtml(comment.content)}</p><div class="task-comment-actions">${renderRecordActionIconButton("edit","Edit comment",`data-edit-comment="${escapeHtml(comment.id)}"`)}${renderRecordActionIconButton("delete","Delete comment",`data-delete-comment="${escapeHtml(comment.id)}"`)}</div>`}
+          ${comment.updated_at ? `<small>Edited ${escapeHtml(taskCompletionFormatter.format(new Date(comment.updated_at)))} IST</small>` : ""}
+        </div></article>`).join("")}
+      ${!comments.length && !state.taskCommentsLoading[taskId] ? '<p class="detail-empty">No comments yet.</p>' : ""}
     </div>
   </section>`;
 }
@@ -4291,6 +4298,30 @@ function bindTaskCommentForm(taskId) {
   const form = el.heroPanel.querySelector("[data-task-comment-form]");
   if (!form) return;
   el.heroPanel.querySelector("[data-refresh-task-comments]")?.addEventListener("click", () => loadTaskComments(taskId));
+  const notes = state.taskComments[taskId] ?? [];
+  const rerender = () => { if (state.detailTableKey === "tasks" && state.detailRecordId === taskId) renderHeroPanel(); };
+  el.heroPanel.querySelectorAll("[data-edit-comment]").forEach(button => button.addEventListener("click", () => {
+    const note = notes.find(note => note.id === button.dataset.editComment);
+    if (!note) return;
+    state.taskCommentEdits[note.id] = note.content;
+    rerender();
+    el.heroPanel.querySelector(`[data-edit-comment-form="${note.id}"] textarea`)?.focus();
+  }));
+  el.heroPanel.querySelectorAll("[data-cancel-comment]").forEach(button => button.addEventListener("click", () => { delete state.taskCommentEdits[button.dataset.cancelComment]; rerender(); }));
+  el.heroPanel.querySelectorAll("[data-edit-comment-form]").forEach(editForm => {
+    const id = editForm.dataset.editCommentForm;
+    editForm.querySelector("textarea").addEventListener("input", event => { state.taskCommentEdits[id] = event.target.value; });
+    editForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const content = editForm.querySelector("textarea").value.trim();
+      if (!content) return;
+      await changeTaskComment(taskId,id,{content},editForm.querySelector("button"));
+    });
+  });
+  el.heroPanel.querySelectorAll("[data-delete-comment]").forEach(button => button.addEventListener("click", async () => {
+    const confirmed = await openConfirmDialog({ title:"Delete comment?", message:"The comment will be removed from this task. Its history will remain in Audit.", confirmLabel:"Delete" });
+    if (confirmed) await changeTaskComment(taskId,button.dataset.deleteComment,{is_deleted:true},button);
+  }));
   const input = form.elements.comment;
   input.addEventListener("input", () => { state.taskCommentDrafts[taskId] = input.value; });
   form.addEventListener("submit", async event => {
@@ -4306,7 +4337,7 @@ function bindTaskCommentForm(taskId) {
     button.disabled = true;
     try {
       if (!supabaseClient) throw new Error("Database is unavailable.");
-      const { data: rows, error } = await supabaseClient.from("task_comments").insert({ task_id: taskId, content, author_label: String(actor?.name || actor?.email || "Internal user").slice(0, 180) }).select("*");
+      const { data: rows, error } = await supabaseClient.from("task_comments").insert({ task_id: taskId, content, author_label: String(actor?.name || actor?.email || "Internal user").slice(0, 180), ...getTaskCommentActor() }).select("*");
       if (error) throw error;
       if (!rows?.length) throw new Error("Comment was not saved.");
       state.taskComments[taskId] = [...rows, ...(state.taskComments[taskId] ?? [])];
@@ -4320,6 +4351,30 @@ function bindTaskCommentForm(taskId) {
     }
   });
   input.addEventListener("input", () => input.setCustomValidity(""));
+}
+
+function getTaskCommentActor() {
+  const actor = getAuditActor();
+  return { actor_user_id: actor.userId || null, actor_name: actor.name, actor_role: actor.role || null };
+}
+
+async function changeTaskComment(taskId, commentId, changes, button) {
+  if (state.taskCommentBusy[commentId]) return;
+  state.taskCommentBusy[commentId] = true;
+  button.disabled = true;
+  state.taskCommentsError[taskId] = "";
+  try {
+    const { data: rows, error } = await supabaseClient.from("task_comments")
+      .update({ ...changes, ...getTaskCommentActor() }).eq("id",commentId).eq("task_id",taskId).eq("is_deleted",false).select("*");
+    if (error) throw error;
+    if (!rows?.length) throw new Error("Comment no longer exists. Refresh comments and try again.");
+    state.taskComments[taskId] = (state.taskComments[taskId] ?? []).map(note => note.id === commentId ? rows[0] : note);
+    delete state.taskCommentEdits[commentId];
+  } catch (error) { state.taskCommentsError[taskId] = `Comment change failed: ${error.message}`; }
+  finally {
+    state.taskCommentBusy[commentId] = false;
+    if (state.detailTableKey === "tasks" && state.detailRecordId === taskId) renderHeroPanel();
+  }
 }
 
 function renderRecordDetail(table, record) {
@@ -7411,6 +7466,9 @@ function renderAdminTabs() {
 
 function getAuditActionLabel(action) {
   const labels = {
+    add_comment: "Added comment",
+    edit_comment: "Edited comment",
+    delete_comment: "Deleted comment",
     add: "Added",
     edit: "Edited",
     delete: "Deleted",
@@ -7438,6 +7496,8 @@ function getFilteredAuditLogs() {
       log.targetLabel,
       log.actorName,
       log.actorRole,
+      log.details?.before,
+      log.details?.after,
       log.createdAt ? formatDashboardDate(log.createdAt, true) : "",
     ].some((value) => String(value ?? "").toLowerCase().includes(query));
   });
@@ -7455,7 +7515,7 @@ function renderAdminAuditRows(logs = getFilteredAuditLogs()) {
       </td>
       <td><span class="admin-audit-action">${escapeHtml(getAuditActionLabel(log.action))}</span></td>
       <td>${escapeHtml(getTableByKey(log.targetTable)?.title ?? titleCaseKey(log.targetTable))}</td>
-      <td>${escapeHtml(log.targetLabel || log.targetId || "-")}</td>
+      <td>${escapeHtml(log.targetLabel || log.targetId || "-")}${["add_comment","edit_comment","delete_comment"].includes(log.action) ? `<details class="comment-audit-details"><summary>Comment history</summary>${log.details?.before != null ? `<strong>Before</strong><pre>${escapeHtml(log.details.before)}</pre>` : ""}${log.details?.after != null ? `<strong>After</strong><pre>${escapeHtml(log.details.after)}</pre>` : ""}</details>` : ""}</td>
       <td>${escapeHtml(log.actorRole || "-")}</td>
     </tr>
   `).join("") || `

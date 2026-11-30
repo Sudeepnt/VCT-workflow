@@ -6869,3 +6869,14 @@ select:not([multiple]) {
 .timing-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; }
 .timing-legend small { color: var(--muted); }
 @media (max-width: 600px) { .task-comment-row { grid-template-columns: minmax(0, 1fr); gap: 6px; } .task-comment-row span, .task-comment-row time { padding-top: 0; } .task-comment-row p { margin-top: 4px; margin-left: 6px; } }
+
+.recorded-comments-heading { margin: 8px 0 0; font-size: 14px; }
+.comment-refresh { display: inline-flex; align-items: center; gap: 6px; }
+.comment-refresh svg { width: 15px; height: 15px; }
+.task-comment-message { min-width: 0; display: grid; gap: 6px; justify-items: start; }
+.task-comment-actions { display: flex; gap: 6px; }
+.task-comment-message small { color: var(--muted); font-size: 11px; }
+.task-comment-message form { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.task-comment-message label { width: 100%; }
+.task-comment-message textarea { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font: inherit; }
+.comment-audit-details pre { max-width: 480px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
