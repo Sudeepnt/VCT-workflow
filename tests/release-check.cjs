@@ -42,6 +42,7 @@ const documents = [
     await db.exec("create role anon; create role authenticated; create role service_role;");
     await db.exec(fs.readFileSync('supabase/migrations/20261130133343_task_comments.sql', 'utf8'));
     let commentFailure = false;
+    const commentRefreshRequests = [];
     let dbWrites = 0;
     async function save(table, method, payload, id) {
       const names = Object.keys(payload);
@@ -71,6 +72,7 @@ const documents = [
       const file=(name)=>isBaseline?execFileSync('git',['show',baselineRef+':'+name]):fs.readFileSync(name);
       await page.route('**/*',async route=>{
         const request=route.request();
+        if (request.url().includes("/rest/v1/")) commentRefreshRequests.push({method:request.method(), url:request.url()});
         const url=new URL(request.url()), path=url.pathname;
         if (url.hostname==='cdn.jsdelivr.net') return route.fulfill({contentType:'text/javascript',body:fs.readFileSync('node_modules/@supabase/supabase-js/dist/umd/supabase.js')});
         if (!url.href.startsWith(base)) throw Error('Unexpected network request');
@@ -303,7 +305,16 @@ const documents = [
     await revisedRow.getByRole('button',{name:'Delete comment',exact:true}).click();
     await p.locator('#confirm-modal').getByRole('button',{name:'Delete',exact:true}).click();
     await comments.getByText('Client: confirmed <safe>',{exact:true}).waitFor({state:'hidden'});
+    const refreshStart=commentRefreshRequests.length;
+    const refreshResponse=p.waitForResponse(response => response.url().includes('/rest/v1/task_comments') && response.request().method()==='GET');
     await comments.getByRole('button',{name:'Refresh comments'}).click();
+    await (await refreshResponse).finished();
+    const refreshRequests=commentRefreshRequests.slice(refreshStart);
+    assert.equal(refreshRequests.length,1,'Refresh fetches only comments');
+    assert.equal(refreshRequests[0].method,'GET','Refresh does not write');
+    assert.equal(new URL(refreshRequests[0].url).pathname,'/rest/v1/task_comments');
+    assert.equal(new URL(refreshRequests[0].url).searchParams.get('task_id'),'eq.parent','Refresh is scoped to the open task');
+    console.log('Comment Refresh makes one read-only database request for the open task, with no other record fetches.');
     const history=await sql("select action,actor_name,details from app_audit_logs where action like '%_comment' order by created_at");
     assert.deepEqual(history.map(h=>h.action),['add_comment','add_comment','edit_comment','delete_comment']);
     assert.equal(history[2].details.before,'Client: send confirmation');
