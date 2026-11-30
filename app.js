@@ -5615,11 +5615,12 @@ function formatAttentionTiming(dateKey) {
   return `In ${days}d`;
 }
 
-function getProjectLinkedSummary(projectName) {
+function getProjectLinkedSummary(project) {
+  const matchesProject = row => row.project === project.name && (!project.venture || row.venture === project.venture);
   const openTasks = data.tasks
-    .filter((task) => task.project === projectName && !["Done", "Cancelled"].includes(task.status));
+    .filter((task) => matchesProject(task) && !["Done", "Cancelled"].includes(task.status));
   const upcomingEvents = data.events
-    .filter((event) => event.project === projectName && event.date >= getTodayKey())
+    .filter((event) => matchesProject(event) && event.date >= getTodayKey())
     .sort((left, right) => String(left.date).localeCompare(String(right.date)));
 
   return {
@@ -5632,7 +5633,7 @@ function getProjectLinkedSummary(projectName) {
 function getTaskLinkedSummary(task) {
   const linkedProject = getProjectByName(task.project, task.venture);
   const nextEvent = data.events
-    .filter((event) => event.date >= getTodayKey())
+    .filter((event) => event.date >= getTodayKey() && (!task.venture || !event.venture || event.venture === task.venture))
     .filter((event) => event.task === task.title || (task.project && event.project === task.project && (!task.venture || !event.venture || event.venture === task.venture)))
     .sort((left, right) => {
       const leftKey = `${left.date || ""} ${left.start || ""}`;
@@ -5648,8 +5649,10 @@ function getTaskLinkedSummary(task) {
 }
 
 function getEventLinkedSummary(eventItem) {
-  const linkedProject = data.projects.find((project) => project.name === eventItem.project) ?? null;
-  const linkedTask = data.tasks.find((task) => task.title === eventItem.task) ?? null;
+  const linkedProject = eventItem.venture
+    ? data.projects.find(project => project.name === eventItem.project && project.venture === eventItem.venture)
+    : getProjectByName(eventItem.project);
+  const linkedTask = data.tasks.find(task => task.title === eventItem.task && (!eventItem.venture || task.venture === eventItem.venture) && (!eventItem.project || task.project === eventItem.project)) ?? null;
 
   return {
     projectTargetDate: linkedProject?.target_date ?? null,
@@ -5665,7 +5668,7 @@ function getDashboardAttentionItems(selectedDate = "") {
   data.projects.forEach((project) => {
     if (!project.target_date || isRecordArchived(project)) return;
     if (selectedDate ? getDateOnlyKey(project.target_date) !== selectedDate : !["Active", "Blocked", "On-Hold"].includes(project.status)) return;
-    const linked = getProjectLinkedSummary(project.name);
+    const linked = getProjectLinkedSummary(project);
     items.push({
       tableKey: "projects",
       recordId: project.id,

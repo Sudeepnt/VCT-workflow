@@ -12,7 +12,7 @@ const fixture = {
   app_form_configs: [{key:'default',config:{version:1,tables:[{key:'tasks',fields:[{name:'status',options:['To-Do','In-Progress','Done','Pending']}]}]}}],
   ventures: [{id:'a',name:'Client A',type:'Client'},{id:'b',name:'Client B',type:'Vendor'}],
   projects: [{id:'pa',name:'Monthly work',venture:'Client A',status:'Active',lead:'Sam (Jr.)',target_date:day(1)},{id:'pb',name:'Monthly work',venture:'Client B',status:'Active',target_date:day(8)},{id:'archive',name:'Archived project',status:'Completed',custom_fields:{archived:true}}],
-  events: [{id:'historic',title:'Past review',venture:'Client A',project:'Monthly work',task:'Review accounts',date:day(-3),type:'Call'},{id:'spanning',title:'Workshop',date:day(-3),start:day(-3)+'T09:00:00',end:day(-2)+'T10:00:00',type:'Meeting'},{id:'next',title:'Client call',date:day(1),start:day(1)+'T09:00:00',type:'Call'}],
+  events: [{id:'historic',title:'Past review',venture:'Client A',project:'Monthly work',task:'Review accounts',date:day(-3),type:'Call'},{id:'spanning',title:'Workshop',date:day(-3),start:day(-3)+'T09:00:00',end:day(-2)+'T10:00:00',type:'Meeting'},{id:'next',title:'Client call',venture:'Client A',project:'Monthly work',date:day(1),start:day(1)+'T09:00:00',type:'Call'}],
   assets: [{id:'asset',name:'Sample asset',type:'Tool',status:'Approved'}],
   transactions: [{id:'txn',reference:'Sample invoice',amount:'1000',currency:'INR'}],
   app_audit_logs: [],
@@ -113,6 +113,18 @@ const documents = [
     };
     const current = await openPage(false,{width:1400,height:920});
     const p = current.page;
+    const summaries = await p.evaluate(() => ({
+      a: getProjectLinkedSummary(data.projects.find(p=>p.id==='pa')),
+      b: getProjectLinkedSummary(data.projects.find(p=>p.id==='pb')),
+      event: getEventLinkedSummary({venture:'Client B',project:'Monthly work',task:'Check files'}),
+    }));
+    assert.equal(summaries.a.nextTaskDate.slice(0,10), today);
+    assert.equal(summaries.b.nextTaskDate.slice(0,10), day(8));
+    assert.equal(summaries.a.nextEventDate, day(1));
+    assert.equal(summaries.b.nextEventDate, null);
+    assert.equal(summaries.event.projectTargetDate, day(8));
+    console.log('Dashboard summaries isolate projects with the same name across clients.');
+
     if (baselineRef) {
       const baseline = await openPage(true,{width:1400,height:920});
       for(const section of ['ventures','people','assets','transactions','admin','audit']){
