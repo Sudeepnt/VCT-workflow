@@ -11,13 +11,17 @@ const fixture = {
   admin_users: [{id:'admin',name:'Fixture Admin',role:'Admin',status:'Active',password:'fixture-login-secret',venture_scope:'All ventures',table_access:['documents','tasks','projects'],created_at:today}],
   app_form_configs: [{key:'default',config:{version:1,tables:[{key:'tasks',fields:[{name:'status',options:['To-Do','In-Progress','Done','Pending']}]}]}}],
   ventures: [{id:'a',name:'Client A',type:'Client'},{id:'b',name:'Client B',type:'Vendor'}],
-  people: [{id:'owner',name:'Sam (Jr.)',venture:'Client B',type:'Employee'}],
   projects: [{id:'pa',name:'Monthly work',venture:'Client A',status:'Active',lead:'Sam (Jr.)',target_date:day(1)},{id:'pb',name:'Monthly work',venture:'Client B',status:'Active',target_date:day(8)},{id:'archive',name:'Archived project',status:'Completed',custom_fields:{archived:true}}],
-  events: [{id:'historic',title:'Past review',date:day(-3),type:'Call'},{id:'spanning',title:'Workshop',date:day(-3),start:day(-3)+'T09:00:00',end:day(-2)+'T10:00:00',type:'Meeting'},{id:'next',title:'Client call',date:day(1),start:day(1)+'T09:00:00',type:'Call'}],
+  events: [{id:'historic',title:'Past review',venture:'Client A',project:'Monthly work',task:'Review accounts',date:day(-3),type:'Call'},{id:'spanning',title:'Workshop',date:day(-3),start:day(-3)+'T09:00:00',end:day(-2)+'T10:00:00',type:'Meeting'},{id:'next',title:'Client call',date:day(1),start:day(1)+'T09:00:00',type:'Call'}],
   assets: [{id:'asset',name:'Sample asset',type:'Tool',status:'Approved'}],
   transactions: [{id:'txn',reference:'Sample invoice',amount:'1000',currency:'INR'}],
   app_audit_logs: [],
 };
+const people = [
+  { id: 'owner', name: 'Sam (Jr.)', venture: 'Client B', type: 'Employee' },
+  { id: 'other-person', name: 'Alex', type: 'Partner' },
+  { id: 'unassigned-person', name: 'Jordan', type: 'Employee' },
+];
 const tasks = [
   {id:'parent',title:'Review accounts',venture:'Client A',project:'Monthly work',owner:'Sam (Jr.)',status:'Done',estimate:'4h',time_logged:'2h',priority:'High',due_date:day(-2),custom_fields:{dependency_comment:'Client A confidential text',other:'keep'}},
   {id:'child',title:'Verify documents',venture:'Client A',project:'Monthly work',owner:'Sam (Jr.)',status:'In-Progress',parent_task:'Review accounts',depends_on:['Review accounts'],due_date:today},
@@ -25,7 +29,7 @@ const tasks = [
 ];
 const documents = [
   {id:'news',title:'Final announcement',venture:'Client A',status:'Final',permission:'Internal',body:'Announcement <team>',date:today,custom_fields:{vendor:'Vendor A',include_in_news:true}},
-  {id:'draft',title:'Draft announcement',venture:'Client B',status:'Draft',permission:'Internal',date:today,custom_fields:{include_in_news:true}},
+  {id:'draft',title:'Draft announcement',venture:'Client B',project:'Monthly work',task:'Check files',status:'Draft',permission:'Internal',date:today,custom_fields:{include_in_news:true}},
   {id:'private',title:'Restricted announcement',venture:'Client B',status:'Final',permission:'Restricted',date:today,custom_fields:{include_in_news:true}},
   {id:'older',title:'Historical document',venture:'Client B',status:'Final',permission:'Internal',date:'2025-01-01'},
 ];
@@ -34,7 +38,7 @@ const documents = [
   const browser = await chromium.launch();
   try {
     const schema = fs.readFileSync('supabase-core-schema.sql','utf8');
-    for (const table of ['tasks','documents']) await db.exec(schema.match(new RegExp('create table if not exists public\\.'+table+' [\\s\\S]*?\\);'))[0]);
+    for (const table of ['tasks','documents','people']) await db.exec(schema.match(new RegExp('create table if not exists public\\.'+table+' [\\s\\S]*?\\);'))[0]);
     let dbWrites = 0;
     async function save(table, method, payload, id) {
       const names = Object.keys(payload);
@@ -43,6 +47,7 @@ const documents = [
       if (method==='POST') return (await db.query(`insert into ${table}(${cols}) select ${cols} from jsonb_populate_record(null::${table},$1) returning *`,[JSON.stringify(payload)])).rows;
       return (await db.query(`update ${table} set (${cols})=(select ${cols} from jsonb_populate_record(null::${table},$1)) where id=$2 returning *`,[JSON.stringify(payload),id])).rows;
     }
+    for (const person of people) await save('people','POST',person);
     for (const task of tasks) await save('tasks','POST',task);
     for (const doc of documents) await save('documents','POST',doc);
     await db.exec(fs.readFileSync('supabase-task-completion.sql','utf8'));
@@ -71,7 +76,7 @@ const documents = [
         if (path.endsWith('.avif')) return route.fulfill({contentType:'image/avif',body:fs.readFileSync(path.slice(1))});
         if (path.startsWith('/rest/v1/rpc/')) return route.fulfill({json:path.includes('keepalive')?true:[]});
         const table=path.split('/').pop(), method=request.method();
-        if (table==='tasks'||table==='documents') {
+        if (table==='tasks'||table==='documents'||table==='people') {
           if(method==='GET') return route.fulfill({json:await sql('select * from '+table+' order by created_at desc,id')});
           assert.ok(!isBaseline);
           dbWrites++;
@@ -112,6 +117,49 @@ const documents = [
       assert.deepEqual(baseline.errors,[]);
       console.log('Baseline comparison passed for Ventures, People, Assets, Transactions, Admin, and Audit.');
     }
+    await nav(p, 'people');
+    const profile = id => p.locator(`[data-open-detail="people"][data-record-id="${id}"]`);
+    const personForm = p.locator('#modal');
+    const formVenture = personForm.locator('[name="venture"]');
+    const detailField = label => p.locator('#hero-panel .detail-field')
+      .filter({ has: p.locator('.detail-field-label').getByText(label + ' :', { exact: true }) })
+      .locator('.detail-field-value');
+    const profileVenture = detailField('Venture');
+    const savePerson = async () => {
+      await personForm.getByRole('button', {name: 'Save Person'}).click();
+      await p.locator('#modal.open').waitFor({state: 'detached'});
+    };
+    await profile('other-person').click();
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    await formVenture.selectOption('Client A');
+    await savePerson();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client A');
+
+    await nav(p, 'people');
+    await profile('owner').click();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client B', 'The second profile uses its own saved venture');
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    assert.equal(await formVenture.inputValue(), 'Client B', 'The second editor uses its own saved venture');
+    await personForm.locator('[name="phone"]').fill('555-0100');
+    await savePerson();
+    assert.deepEqual(await sql("select venture, phone from people where id='owner'"), [{venture: 'Client B', phone: '555-0100'}]);
+
+    await nav(p, 'people');
+    await profile('other-person').click();
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    await formVenture.selectOption('Client B');
+    await p.locator('#close-button').click();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client A', 'Cancel does not change the displayed venture');
+    await nav(p, 'people');
+    await profile('unassigned-person').click();
+    assert.equal((await profileVenture.innerText()).trim(), '—', 'An unassigned person does not inherit a venture');
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    assert.equal(await formVenture.inputValue(), '');
+    await p.locator('#close-button').click();
+    assert.equal(dbWrites, 2, 'Opening and cancelling profiles do not save records');
+    assert.deepEqual(await sql("select venture from people where id='other-person'"), [{venture: 'Client A'}]);
+    dbWrites = 0;
+    console.log('People profiles and editors keep ventures isolated after save and cancel.');
     await nav(p,'tasks');
     const parent = p.locator('[data-record-id="parent"].task-parent-row');
     const columns = await p.locator('thead th').allTextContents();
@@ -174,6 +222,68 @@ const documents = [
     await p.locator('#close-button').click();
     assert.equal(dbWrites,5);
     console.log('Task completion, status/search, dependency comment, and cross-client copy passed through the real save flow and SQL trigger.');
+    // Carry a cancelled task draft into unrelated record views.
+    await nav(p, 'tasks');
+    await p.getByRole('button', {name: 'Edit Verify documents'}).click();
+    await field('venture').selectOption('Client B');
+    await p.locator('#close-button').click();
+    await nav(p, 'projects');
+    await p.locator('tr[data-record-id="pa"] td').first().click();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client A');
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    assert.equal(await field('venture').inputValue(), 'Client A');
+    await p.locator('#close-button').click();
+
+    await nav(p, 'documents');
+    await p.locator('tr[data-record-id="draft"] td').first().click();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client B', 'A document keeps the venture of its linked task');
+    assert.equal((await detailField('Project').innerText()).trim(), 'Monthly work');
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    assert.equal(await field('venture').inputValue(), 'Client B');
+    assert.equal(await field('task').inputValue(), 'Check files');
+    const taskOptions = () => field('task').locator('option').evaluateAll(options => options.map(option => option.value));
+    assert.ok(!(await taskOptions()).includes('Review accounts'), 'Task options belong to the selected venture even when project names match');
+    await field('project').selectOption('');
+    assert.equal(await field('task').isEnabled(), false);
+    assert.deepEqual(await taskOptions(), ['']);
+    await field('venture').selectOption('Client A');
+    assert.equal(await field('project').inputValue(), '');
+    await field('project').selectOption('Monthly work');
+    assert.ok((await taskOptions()).includes('Review accounts'));
+    assert.ok(!(await taskOptions()).includes('Check files'));
+    assert.equal(await field('task').inputValue(), '');
+    await p.locator('#close-button').click();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client B');
+    assert.deepEqual(await sql("select venture, project, task from documents where id='draft'"), [
+      {venture: 'Client B', project: 'Monthly work', task: 'Check files'},
+    ]);
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    await field('body').fill('An unrelated edit');
+    await modal.getByRole('button', {name:'Save Document/Note'}).click();
+    await p.locator('#modal.open').waitFor({state:'detached'});
+    assert.deepEqual(await sql("select venture, project, task, body from documents where id='draft'"), [
+      {venture: 'Client B', project: 'Monthly work', task: 'Check files', body: 'An unrelated edit'},
+    ]);
+
+    await nav(p, 'events');
+    await p.locator('tr[data-record-id="historic"] td').first().click();
+    assert.equal((await profileVenture.innerText()).trim(), 'Client A');
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    assert.equal(await field('venture').inputValue(), 'Client A');
+    assert.equal(await field('task').inputValue(), 'Review accounts');
+    await p.locator('#close-button').click();
+
+    for (const [section, id] of [['assets', 'asset'], ['transactions', 'txn']]) {
+      await nav(p, section);
+      await p.locator(`tr[data-record-id="${id}"] td`).first().click();
+      assert.equal((await profileVenture.innerText()).trim(), '—');
+      await p.getByRole('button', {name: 'Edit', exact: true}).click();
+      assert.equal(await field('venture').inputValue(), '');
+      await p.locator('#close-button').click();
+    }
+    assert.equal(dbWrites, 6);
+    console.log('Cancelled edits, record switching, and dependent options checked across Projects, Tasks, Documents, Events, Assets, and Transactions.');
+
     await nav(p,'projects');
     await p.getByRole('combobox',{name:'Filter by status'}).selectOption('Completed');
     assert.match(await p.locator('tbody').innerText(),/No records/);
@@ -252,6 +362,14 @@ const documents = [
     assert.ok(await p.getByRole('combobox',{name:'Filter by status'}).isVisible());
     await nav(p,'documents');
     assert.ok(await p.getByLabel('Filter documents by month').isVisible());
+    await nav(p, 'people');
+    await profile('other-person').click();
+    await p.getByRole('button', {name: 'Edit', exact: true}).click();
+    await formVenture.selectOption('Client B');
+    await p.locator('#close-button').click();
+    await nav(p, 'people');
+    await profile('unassigned-person').click();
+    assert.equal((await profileVenture.innerText()).trim(), '—');
     assert.deepEqual(current.errors,[]);
     console.log('Historical, multi-day and empty dates, Gantt, mobile navigation and no browser exceptions verified.');
   } finally { await browser.close(); await db.close(); }

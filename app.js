@@ -2009,14 +2009,6 @@ function getEntryStake(entry) {
   return entry.stake ?? "";
 }
 
-function getFormFieldValue(fieldName) {
-  const field = el.formElement?.elements?.[fieldName];
-  if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
-    return String(field.value ?? "").trim();
-  }
-  return "";
-}
-
 function getProjectByName(projectName, venture = "") {
   if (venture) {
     const match = data.projects.find(item => item.name === projectName && item.venture === venture);
@@ -2290,9 +2282,9 @@ function formatLocalDateTimeForInput(date = new Date()) {
 }
 
 function getHierarchyContext(record = null) {
-  let venture = getFormFieldValue("venture") || String(record?.venture ?? "").trim();
-  let project = getFormFieldValue("project") || String(record?.project ?? "").trim();
-  let task = getFormFieldValue("task") || String(record?.task ?? "").trim();
+  let venture = String(record?.venture ?? "").trim();
+  let project = String(record?.project ?? "").trim();
+  const task = String(record?.task ?? "").trim();
 
   const taskRow = task ? getTaskByTitle(task) : null;
   const projectRow = project ? getProjectByName(project) : null;
@@ -2998,12 +2990,11 @@ function getRelationConfig(fieldName) {
   return relationFields[fieldName] ?? null;
 }
 
-function getRelationOptions(fieldName, currentTableKey, record = null) {
+function getRelationOptions(fieldName, currentTableKey, record = null, hierarchy = getHierarchyContext(record)) {
   const relation = getRelationConfig(fieldName);
   if (!relation) return [];
 
   const sourceTables = relation.tables ?? [relation.table];
-  const hierarchy = getHierarchyContext(record);
   return sortOptionsAlpha(sourceTables.flatMap((tableKey) => {
     const table = tables.find((item) => item.key === tableKey);
     const rows = data[tableKey] ?? [];
@@ -3026,12 +3017,12 @@ function getRelationOptions(fieldName, currentTableKey, record = null) {
 
         if (hierarchyAttachmentTables.has(currentTableKey) && fieldName === "task") {
           if (!hierarchy.project) return false;
-          return String(row.project ?? "") === hierarchy.project;
+          return row.project === hierarchy.project && (!row.venture || row.venture === hierarchy.venture);
         }
 
         if (currentTableKey === "transactions" && fieldName === "assets") {
           if (!hierarchy.project) return false;
-          return String(row.project ?? "") === hierarchy.project;
+          return row.project === hierarchy.project && (!row.venture || row.venture === hierarchy.venture);
         }
 
         return true;
@@ -8570,7 +8561,7 @@ function openForm(key, recordId = null, draft = null) {
   el.modal.classList.add("open");
   syncBodyModalState();
   bindFormattedInputs();
-  bindHierarchyFilters(record);
+  bindHierarchyFilters(key, record);
   bindInlinePrimaryContactComposer();
 }
 
@@ -8828,7 +8819,7 @@ function closeDeleteConfirm(result = false) {
   resolve(result);
 }
 
-function bindHierarchyFilters(record = null) {
+function bindHierarchyFilters(tableKey, record = null) {
   const ventureSelect = el.formElement?.elements?.venture;
   const projectSelect = el.formElement?.elements?.project;
   const taskSelect = el.formElement?.elements?.task;
@@ -8836,12 +8827,17 @@ function bindHierarchyFilters(record = null) {
   if (!(ventureSelect instanceof HTMLSelectElement)) return;
   if (!(projectSelect instanceof HTMLSelectElement)) return;
 
+  const getCurrentOptions = (field) => getRelationOptions(field, tableKey, record, {
+    venture: ventureSelect.value.trim(),
+    project: projectSelect.value.trim(),
+  });
+
   const syncTaskOptions = () => {
     if (!(taskSelect instanceof HTMLSelectElement)) return;
 
     const selectedTask = taskSelect.value.trim();
     const selectedProject = projectSelect.value.trim();
-    const options = sortOptionsAlpha(getRelationOptions("task", state.activeTable, record));
+    const options = getCurrentOptions("task");
 
     taskSelect.innerHTML = [
       `<option value="">${escapeHtml(selectedProject ? "Select task" : "Select project first")}</option>`,
@@ -8855,11 +8851,6 @@ function bindHierarchyFilters(record = null) {
       return;
     }
 
-    if (record?.task && options.some((option) => option.value === record.task)) {
-      taskSelect.value = record.task;
-      return;
-    }
-
     taskSelect.value = "";
   };
 
@@ -8869,7 +8860,7 @@ function bindHierarchyFilters(record = null) {
 
     const selectedParentTask = parentTaskSelect.value.trim();
     const selectedProject = projectSelect.value.trim();
-    const options = sortOptionsAlpha(getRelationOptions("parent_task", state.activeTable, record));
+    const options = getCurrentOptions("parent_task");
 
     parentTaskSelect.innerHTML = [
       `<option value="">${escapeHtml(selectedProject ? "Select parent task" : "Select project first")}</option>`,
@@ -8880,11 +8871,6 @@ function bindHierarchyFilters(record = null) {
 
     if (selectedParentTask && options.some((option) => option.value === selectedParentTask)) {
       parentTaskSelect.value = selectedParentTask;
-      return;
-    }
-
-    if (record?.parent_task && options.some((option) => option.value === record.parent_task)) {
-      parentTaskSelect.value = record.parent_task;
       return;
     }
 
@@ -8901,7 +8887,7 @@ function bindHierarchyFilters(record = null) {
       .filter((input) => input instanceof HTMLInputElement && input.checked)
       .map((input) => input.value);
     const selectedProject = projectSelect.value.trim();
-    const options = selectedProject ? sortOptionsAlpha(getRelationOptions("depends_on", state.activeTable, record)) : [];
+    const options = selectedProject ? getCurrentOptions("depends_on") : [];
     dependencyMenu.innerHTML = options.map((option) => `
       <label class="multi-select-option">
         <input type="checkbox" name="depends_on" value="${escapeHtml(option.value)}" ${selectedDependencies.includes(option.value) ? "checked" : ""} />
@@ -8933,7 +8919,7 @@ function bindHierarchyFilters(record = null) {
       .filter((input) => input instanceof HTMLInputElement && input.checked)
       .map((input) => input.value);
     const selectedProject = projectSelect.value.trim();
-    const options = selectedProject ? sortOptionsAlpha(getRelationOptions("assets", state.activeTable, record)) : [];
+    const options = selectedProject ? getCurrentOptions("assets") : [];
     assetMenu.innerHTML = options.map((option) => `
       <label class="multi-select-option">
         <input type="checkbox" name="assets" value="${escapeHtml(option.value)}" ${selectedAssets.includes(option.value) ? "checked" : ""} />
@@ -8958,7 +8944,7 @@ function bindHierarchyFilters(record = null) {
   const syncProjectOptions = () => {
     const selectedProject = projectSelect.value.trim();
     const selectedVenture = ventureSelect.value.trim();
-    const options = sortOptionsAlpha(getRelationOptions("project", state.activeTable, record));
+    const options = getCurrentOptions("project");
 
     projectSelect.innerHTML = [
       `<option value="">${escapeHtml(selectedVenture ? "Select project" : "Select venture first")}</option>`,
@@ -8969,8 +8955,6 @@ function bindHierarchyFilters(record = null) {
 
     if (selectedProject && options.some((option) => option.value === selectedProject)) {
       projectSelect.value = selectedProject;
-    } else if (record?.project && options.some((option) => option.value === record.project)) {
-      projectSelect.value = record.project;
     } else {
       projectSelect.value = "";
     }
@@ -8981,8 +8965,19 @@ function bindHierarchyFilters(record = null) {
     syncTransactionAssetOptions();
   };
 
-  ventureSelect.addEventListener("change", syncProjectOptions);
+  const clearProjectSelections = () => {
+    if (taskSelect instanceof HTMLSelectElement) taskSelect.value = "";
+    if (parentTaskSelect instanceof HTMLSelectElement) parentTaskSelect.value = "";
+    el.formElement.querySelectorAll('input[name="depends_on"]:checked, input[name="assets"]:checked')
+      .forEach((input) => { input.checked = false; });
+  };
+  ventureSelect.addEventListener("change", () => {
+    projectSelect.value = "";
+    clearProjectSelections();
+    syncProjectOptions();
+  });
   projectSelect.addEventListener("change", () => {
+    clearProjectSelections();
     syncTaskOptions();
     syncParentTaskOptions();
     syncTaskDependencyOptions();
@@ -9054,10 +9049,13 @@ function normalizeHierarchicalRecord(tableKey, record, currentRecordId = "") {
 
   const selectedTask = String(record.task ?? "").trim();
   const selectedProject = String(record.project ?? "").trim();
-  let selectedVenture = String(record.venture ?? "").trim();
+  const selectedVenture = String(record.venture ?? "").trim();
 
-  const taskRow = selectedTask ? getTaskByTitle(selectedTask) : null;
-  const projectRow = selectedProject ? getProjectByName(selectedProject) : null;
+  const taskRow = selectedTask
+    ? data.tasks.find(task => task.title === selectedTask && task.project === selectedProject && task.venture === selectedVenture)
+      ?? getTaskByTitle(selectedTask)
+    : null;
+  const taskVenture = String(taskRow?.venture ?? "").trim();
 
   if (taskRow?.project) {
     record.project = String(taskRow.project).trim();
@@ -9067,19 +9065,8 @@ function normalizeHierarchicalRecord(tableKey, record, currentRecordId = "") {
     record.project = "";
   }
 
-  const resolvedProjectRow = record.project ? getProjectByName(record.project) : projectRow;
-  if (resolvedProjectRow?.venture) {
-    selectedVenture = String(resolvedProjectRow.venture).trim();
-  }
-
-  if (!selectedVenture && taskRow?.project) {
-    const taskProject = getProjectByName(taskRow.project);
-    if (taskProject?.venture) {
-      selectedVenture = String(taskProject.venture).trim();
-    }
-  }
-
-  record.venture = selectedVenture;
+  const projectRow = record.project ? getProjectByName(record.project, taskVenture || selectedVenture) : null;
+  record.venture = taskVenture || String(projectRow?.venture ?? selectedVenture).trim();
   record.task = selectedTask;
   return record;
 }
