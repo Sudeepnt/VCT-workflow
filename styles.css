@@ -2712,6 +2712,21 @@ select:not([multiple]) {
   border-bottom: 1px solid var(--line);
 }
 
+.records-toolbar.has-workflow-status {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.has-workflow-status .records-toolbar-search {
+  flex: 1 1 220px;
+}
+
+.has-workflow-status .records-toolbar-actions,
+.has-workflow-status .records-toolbar-options {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
 .records-toolbar p {
   margin-top: 6px !important;
 }
@@ -6081,6 +6096,25 @@ select:not([multiple]) {
     padding-bottom: 10px;
   }
 
+  .records-toolbar.has-workflow-status {
+    display: grid;
+    grid-template-areas:
+      "search actions"
+      "status status";
+  }
+
+  .records-toolbar.has-workflow-status.is-archived-mode {
+    grid-template-areas:
+      "title title"
+      "search actions"
+      "status status";
+  }
+
+  .workflow-status-filter {
+    grid-area: status;
+    min-width: 0;
+  }
+
   .records-toolbar-title {
     display: none;
   }
@@ -6772,4 +6806,52 @@ select:not([multiple]) {
     gap: 8px 12px;
     padding-top: 8px;
   }
+}
+
+.timing-label {
+  display: inline-block;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.document-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.document-filters label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.resource-page {
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+
+.resource-page h2 { margin-top: 0; }
+.resource-entry { border-top: 1px solid var(--line); padding: 16px 0; }
+.resource-entry h3 { margin: 0 0 8px; }
+.resource-entry p { line-height: 1.55; margin: 6px 0; }
+.resource-meta { color: var(--muted); font-size: 12px; }
+.update-body { white-space: pre-wrap; }
+.resource-entry summary { cursor: pointer; padding: 6px 0; }
+
+.dashboard-date-picker .date-picker-popover { left: auto; right: 0; }
+.dashboard-attention-panel .panel-head,
+.dashboard-attention-panel .attention-panel-meta { flex-wrap: wrap; }
+
+@media (max-width: 560px) {
+  .dashboard-date-picker .date-picker-popover { left: 0; right: auto; }
+  .dashboard-attention-panel .attention-panel-meta { width: 100%; }
+  .panel.dashboard-attention-panel .attention-panel-meta { justify-content: flex-start; }
 }

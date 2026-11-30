@@ -39,7 +39,7 @@ const tables = [
     title: "Projects",
     singular: "Project",
     summary: "Execution layers across ventures",
-    listColumns: ["name", "venture", "type", "status", "lead", "created_at", "target_date"],
+    listColumns: ["name", "venture", "type", "status", "lead", "lead_entity", "created_at", "target_date"],
     fields: [
       { name: "name", label: "Name", type: "text", required: true },
       { name: "venture", label: "Venture", type: "text" },
@@ -59,7 +59,7 @@ const tables = [
     title: "Tasks",
     singular: "Task",
     summary: "Daily work, owners, deadlines",
-    listColumns: ["title", "status", "owner", "priority", "due_date"],
+    listColumns: ["title", "status", "owner", "owner_entity", "priority", "created_at", "completed_at", "due_date"],
     fields: [
       { name: "title", label: "Title", type: "text", required: true },
       { name: "venture", label: "Venture", type: "text", required: true },
@@ -70,6 +70,13 @@ const tables = [
       { name: "owner", label: "Owner", type: "text", required: true },
       { name: "assignees", label: "Assignees", type: "text" },
       { name: "depends_on", label: "Depends on", type: "text" },
+      {
+        name: "dependency_comment",
+        label: "Dependency comment",
+        type: "textarea",
+        placeholder: "What is pending from your team or the client?",
+        storage: "custom_fields",
+      },
       { name: "due_date", label: "Due date", type: "date" },
       { name: "estimate", label: "Estimated time", type: "text" },
       { name: "time_logged", label: "Time logged (time spent)", type: "text" },
@@ -81,18 +88,20 @@ const tables = [
     title: "Documents/Notes",
     singular: "Document/Note",
     summary: "Notes, files, and agreements",
-    listColumns: ["title", "venture_project", "body", "type", "status", "created_at"],
+    listColumns: ["title", "venture_project", "vendor", "date", "body", "type", "status", "created_at"],
     fields: [
       { name: "title", label: "Title", type: "text", required: true },
       { name: "date", label: "Date", type: "date" },
       { name: "venture", label: "Venture", type: "select", required: true },
       { name: "project", label: "Project", type: "select" },
       { name: "task", label: "Task", type: "select" },
+      { name: "vendor", label: "Vendor", type: "text", storage: "custom_fields" },
       { name: "related_assets", label: "Assets", type: "select" },
       { name: "related_events", label: "Events", type: "select" },
       { name: "related_transactions", label: "Transactions", type: "select" },
       { name: "type", label: "Type", type: "select", options: ["Brief", "GDD", "Art Bible", "Script", "Storyboard", "Feedback", "Proposal", "Agreement", "Build Notes", "Research", "Report", "Comms", "Pitch Deck"] },
       { name: "body", label: "Body", type: "textarea" },
+      { name: "include_in_news", label: "Show final document in News & Updates", type: "checkbox", storage: "custom_fields" },
       { name: "file_ref", label: "File ref", type: "text" },
       { name: "version", label: "Version", type: "number" },
       { name: "status", label: "Status", type: "select", options: ["Draft", "Final", "Signed", "Superseded"] },
@@ -1493,6 +1502,7 @@ const state = {
   search: "",
   activeTable: "projects",
   activeNav: "dashboard",
+  dashboardEventDate: "",
   modalMode: "create",
   modalEntity: "table",
   editingRecordId: null,
@@ -1602,6 +1612,8 @@ const sidebarItems = [
   { key: "dashboard", label: "Dashboard", kind: "dashboard", count: null },
   ...tables.map((table) => ({ key: table.key, label: table.title, kind: "table" })),
   { key: "gantt", label: "Gantt Chart", kind: "gantt", count: null },
+  { key: "news", label: "News & Updates", kind: "page" },
+  { key: "help", label: "Help & Support", kind: "page" },
   { key: "admin", label: "Admin", kind: "admin", count: null },
   { key: "audit", label: "Audit", kind: "audit", count: null },
 ];
@@ -1661,7 +1673,7 @@ function getCustomFieldNames(tableKey) {
   const defaultNames = getDefaultFieldNameSet(tableKey);
   const table = tables.find((item) => item.key === tableKey);
   return new Set((table?.fields ?? [])
-    .filter((field) => field.custom === true || !defaultNames.has(field.name))
+    .filter((field) => field.storage === "custom_fields" || field.custom === true || !defaultNames.has(field.name))
     .map((field) => field.name));
 }
 
@@ -2005,7 +2017,11 @@ function getFormFieldValue(fieldName) {
   return "";
 }
 
-function getProjectByName(projectName) {
+function getProjectByName(projectName, venture = "") {
+  if (venture) {
+    const match = data.projects.find(item => item.name === projectName && item.venture === venture);
+    if (match) return match;
+  }
   return data.projects.find((item) => item.name === projectName) ?? null;
 }
 
@@ -2380,6 +2396,7 @@ function mapRecordFromSupabase(tableKey, row) {
     ...customFields,
     custom_fields: customFields,
     createdAt: created_at ?? null,
+    ...(tableKey === "tasks" ? { completedAt: row.completed_at ?? null } : {}),
   };
 }
 
@@ -2929,6 +2946,11 @@ function getFilteredAndSortedRows(table) {
       if (!matchesSearch) return false;
     }
 
+    if (table.key === "documents") {
+      if (filters.vendor && getDocumentVendor(row) !== filters.vendor) return false;
+      if (filters.month && getDocumentMonth(row) !== filters.month) return false;
+    }
+
     if (filters.venture !== "all") {
       const ventureValues = getRowFilterMatchValue(row, "venture");
       const linkedVentureValues = getLinkedFilterValues(table.key, row, "venture");
@@ -2945,12 +2967,9 @@ function getFilteredAndSortedRows(table) {
       if (String(row.type || "") !== filters.type) return false;
     }
 
-    if (table.key === "documents" && filters.status !== "all") {
-      if (String(row.status || "") !== filters.status) return false;
-    }
-
-    if (table.key === "assets" && filters.status !== "all") {
-      if (String(row.status || "") !== filters.status) return false;
+    if (filters.status !== "all") {
+      const status = String(row.status ?? "");
+      if ((table.key === "tasks" || table.key === "projects" ? status.trim() : status) !== filters.status) return false;
     }
 
     return true;
@@ -2997,7 +3016,7 @@ function getRelationOptions(fieldName, currentTableKey, record = null) {
 
         if (currentTableKey === "tasks" && (fieldName === "parent_task" || fieldName === "depends_on")) {
           if (!hierarchy.project) return false;
-          return String(row.project ?? "") === hierarchy.project;
+          return String(row.project ?? "") === hierarchy.project && (!row.venture || row.venture === hierarchy.venture);
         }
 
         if (hierarchyAttachmentTables.has(currentTableKey) && currentTableKey !== "assets" && fieldName === "project") {
@@ -3182,6 +3201,20 @@ function getDocumentSummaryText(record) {
   return type || status || "";
 }
 
+function getDocumentVendor(record) {
+  const vendor = typeof record.vendor === "string" ? record.vendor.trim() : "";
+  if (vendor) return vendor;
+  const venture = getVentureByName(record.venture);
+  return venture?.type === "Vendor" ? venture.name : "";
+}
+
+function getDocumentMonth(record) {
+  const date = getDateOnlyKey(record.date);
+  if (getDateAtDayStart(date) && Number.isFinite(Date.parse(date))) return date.slice(0, 7);
+  const created = record.createdAt && new Date(record.createdAt);
+  return created && Number.isFinite(created.getTime()) ? indiaDateKey.format(created).slice(0, 7) : "";
+}
+
 function getDocumentLocationLabel(record) {
   const venture = String(record?.venture ?? "").trim();
   const project = String(record?.project ?? "").trim();
@@ -3231,10 +3264,12 @@ function getRecordConnections(tableKey, record) {
   const findRelatedRecord = (sourceTables, value, relation) => {
     for (const sourceTableKey of sourceTables) {
       const rows = data[sourceTableKey] ?? [];
-      const found = rows.find((candidate) => {
-        const candidateValue = relation?.labelField ? candidate[relation.labelField] : getRecordLabel(sourceTableKey, candidate);
-        return String(candidateValue) === String(value);
-      });
+      const found = sourceTableKey === "projects" && relation?.labelField === "name"
+        ? getProjectByName(String(value), row.venture)
+        : rows.find((candidate) => {
+          const candidateValue = relation?.labelField ? candidate[relation.labelField] : getRecordLabel(sourceTableKey, candidate);
+          return String(candidateValue) === String(value);
+        });
       if (found) {
         return {
           label: getRecordReferenceLabel(sourceTableKey, found),
@@ -3335,7 +3370,7 @@ function getRecordConnections(tableKey, record) {
   if (tableKey === "projects") {
     addConnection(
       "tasks",
-      getRowsByFieldValue("tasks", "project", rowLabel).map((item) => ({
+      getRowsByFieldValue("tasks", "project", rowLabel).filter(task => !row.venture || !task.venture || task.venture === row.venture).map((item) => ({
         label: getRecordReferenceLabel("tasks", item),
         tableKey: "tasks",
         id: item.id,
@@ -3894,7 +3929,7 @@ function buildHierarchyProjectSubtree(projectRow, options = {}) {
       appendHierarchyLevelAttachments(children, "project", projectRow);
     }
     const taskNodes = (data.tasks ?? [])
-      .filter((item) => String(item.project ?? "").trim() === String(projectRow.name ?? "").trim() && !String(item.parent_task ?? "").trim())
+      .filter((item) => String(item.project ?? "").trim() === String(projectRow.name ?? "").trim() && (!projectRow.venture || !item.venture || item.venture === projectRow.venture) && !String(item.parent_task ?? "").trim())
       .map((item) => buildHierarchyTaskSubtree(item));
     const taskGroup = createTreeGroup("Tasks", taskNodes);
     if (taskGroup) children.push(taskGroup);
@@ -3910,9 +3945,9 @@ function buildHierarchyTree(tableKey, record) {
   const projectRow = tableKey === "projects"
     ? record
     : tableKey === "tasks"
-      ? getProjectByName(record?.project)
+      ? getProjectByName(record?.project, record?.venture)
       : String(record?.project ?? "").trim()
-        ? getProjectByName(record.project)
+        ? getProjectByName(record.project, record.venture)
         : null;
   const taskRow = tableKey === "tasks"
     ? record
@@ -4227,6 +4262,9 @@ function renderRecordDetail(table, record) {
     ? visibleFields.filter((field) => field.name !== "body")
     : visibleFields;
   const renderDetailFieldValue = (field, display) => {
+    if (table.key === "tasks" && field.name === "dependency_comment") {
+      return escapeHtml(display).replaceAll("\n", "<br>");
+    }
     if (field.name === "file_ref") {
       const visitUrl = getRecordVisitUrl(record);
       if (visitUrl) {
@@ -4322,6 +4360,7 @@ function renderRecordDetail(table, record) {
             <button class="record-action-button" type="button" data-detail-action="tree">${state.detailTreeOpen ? "Hide tree" : "Tree view"}</button>
             ${canShareRecord(table.key) ? `<button class="record-action-button" type="button" data-detail-action="share">Share</button>` : ""}
             ${getRecordVisitUrl(record) ? `<button class="record-action-button" type="button" data-detail-action="visit">Visit</button>` : ""}
+            ${table.key === "tasks" ? '<button class="record-action-button" type="button" data-detail-action="copy">Copy task</button>' : ""}
             ${renderRecordActionIconButton("edit", "Edit", 'data-detail-action="edit"')}
             ${canArchiveRecord(table.key)
               ? renderRecordActionIconButton(isRecordArchived(record) ? "restore" : "archive", isRecordArchived(record) ? "Restore" : "Archive", `data-detail-action="${isRecordArchived(record) ? "restore" : "archive"}"`)
@@ -4330,6 +4369,12 @@ function renderRecordDetail(table, record) {
         </div>
         <div class="detail-grid">
           ${rows}
+          ${table.key === "tasks" && record.status === "Done" ? `
+            <div class="detail-field">
+              <div class="detail-field-label">Completed At :</div>
+              <div class="detail-field-value">${escapeHtml(formatTaskCompletion(record))}</div>
+            </div>
+          ` : ""}
         </div>
         ${documentBody ? `
           <section class="detail-body-block">
@@ -5198,17 +5243,26 @@ function logoutApp() {
   renderAll();
 }
 
+const indiaDateKey = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: APP_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+});
+
 function getTodayKey() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: APP_TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const year = parts.find((part) => part.type === "year")?.value ?? "0000";
-  const month = parts.find((part) => part.type === "month")?.value ?? "00";
-  const day = parts.find((part) => part.type === "day")?.value ?? "00";
-  return `${year}-${month}-${day}`;
+  return indiaDateKey.format(new Date());
+}
+
+const taskCompletionFormatter = new Intl.DateTimeFormat("en-IN", {
+  timeZone: APP_TIMEZONE,
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatTaskCompletion(task) {
+  if (task?.status !== "Done") return "—";
+  const completed = task.completedAt && new Date(task.completedAt);
+  return completed && Number.isFinite(completed.getTime())
+    ? taskCompletionFormatter.format(completed) + " IST"
+    : "Not recorded";
 }
 
 function formatDashboardDate(value, includeTime = false) {
@@ -5458,6 +5512,30 @@ function getDaysUntil(dateKey) {
   return Math.round((target.getTime() - today.getTime()) / 86400000);
 }
 
+const timingStyles = {
+  late: { label: "Overdue", color: "#a12c24", soft: "#fae8e6" },
+  today: { label: "Due today", color: "#815000", soft: "#fff0cb" },
+  upcoming: { label: "Upcoming", color: "#195e91", soft: "#e1effa" },
+  future: { label: "Future", color: "#565677", soft: "#ededf6" },
+};
+
+function getScheduleTiming(tableKey, row) {
+  const event = tableKey === "events";
+  if (!event && /^(done|completed|cancell?ed)$/i.test(String(row.status ?? "").trim())) return null;
+  const date = getDateOnlyKey(event ? (row.start || row.date) : row.due_date);
+  const days = getDaysUntil(date);
+  if (days == null) return null;
+  if (event && days < 0 && getDateOnlyKey(row.end) >= getTodayKey()) {
+    return { ...timingStyles.today, label: "Ongoing" };
+  }
+  if (event && days <= 0) {
+    return days === 0 ? { ...timingStyles.today, label: "Today" } : { ...timingStyles.late, label: "Past event" };
+  }
+  if (days < 0) return timingStyles.late;
+  if (days === 0) return timingStyles.today;
+  return days <= 7 ? timingStyles.upcoming : timingStyles.future;
+}
+
 function formatAttentionTiming(dateKey) {
   const days = getDaysUntil(dateKey);
   if (days == null) return "";
@@ -5481,11 +5559,11 @@ function getProjectLinkedSummary(projectName) {
   };
 }
 
-function getTaskLinkedSummary(taskTitle, projectName) {
-  const linkedProject = data.projects.find((project) => project.name === projectName) ?? null;
+function getTaskLinkedSummary(task) {
+  const linkedProject = getProjectByName(task.project, task.venture);
   const nextEvent = data.events
     .filter((event) => event.date >= getTodayKey())
-    .filter((event) => event.task === taskTitle || (projectName && event.project === projectName))
+    .filter((event) => event.task === task.title || (task.project && event.project === task.project && (!task.venture || !event.venture || event.venture === task.venture)))
     .sort((left, right) => {
       const leftKey = `${left.date || ""} ${left.start || ""}`;
       const rightKey = `${right.date || ""} ${right.start || ""}`;
@@ -5510,12 +5588,12 @@ function getEventLinkedSummary(eventItem) {
   };
 }
 
-function getDashboardAttentionItems() {
+function getDashboardAttentionItems(selectedDate = "") {
   const todayKey = getTodayKey();
   const items = [];
 
   data.projects.forEach((project) => {
-    if (!project.target_date || !["Active", "Blocked", "On-Hold"].includes(project.status)) return;
+    if (selectedDate || !project.target_date || !["Active", "Blocked", "On-Hold"].includes(project.status)) return;
     const linked = getProjectLinkedSummary(project.name);
     items.push({
       tableKey: "projects",
@@ -5538,8 +5616,10 @@ function getDashboardAttentionItems() {
   });
 
   data.tasks.forEach((task) => {
-    if (!task.due_date || ["Done", "Cancelled"].includes(task.status)) return;
-    const linked = getTaskLinkedSummary(task.title, task.project);
+    if (selectedDate) return;
+    const timing = getScheduleTiming("tasks", task);
+    if (!timing) return;
+    const linked = getTaskLinkedSummary(task);
     items.push({
       tableKey: "tasks",
       recordId: task.id,
@@ -5547,7 +5627,8 @@ function getDashboardAttentionItems() {
       title: task.title,
       date: task.due_date,
       dateLabel: formatDashboardDate(task.due_date),
-      timingLabel: formatAttentionTiming(task.due_date),
+      timing,
+      timingLabel: timing.label,
       tone: "tone-2",
       status: task.status,
       details: [
@@ -5561,16 +5642,22 @@ function getDashboardAttentionItems() {
   });
 
   data.events.forEach((event) => {
-    if (!event.date || event.date < todayKey) return;
+    const date = getDateOnlyKey(event.start || event.date);
+    const timing = getScheduleTiming("events", event);
+    if (!timing) return;
+    const endDate = getDateOnlyKey(event.end);
+    const lastDay = endDate > date ? endDate : date;
+    if (selectedDate ? (selectedDate < date || selectedDate > lastDay) : lastDay < todayKey) return;
     const linked = getEventLinkedSummary(event);
     items.push({
       tableKey: "events",
       recordId: event.id,
       kind: "Event",
       title: event.title,
-      date: event.date,
+      date,
       dateLabel: formatDashboardDate(event.start || event.date, Boolean(event.start)),
-      timingLabel: formatAttentionTiming(event.date),
+      timing,
+      timingLabel: timing.label,
       tone: "tone-3",
       status: event.type,
       details: [
@@ -5587,16 +5674,8 @@ function getDashboardAttentionItems() {
 }
 
 function renderDashboardAttention() {
-  const items = getDashboardAttentionItems();
-  const todayLabel = formatDashboardDate(getTodayKey());
-  const calendarIcon = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="16" rx="4"></rect>
-      <path d="M16 3v4"></path>
-      <path d="M8 3v4"></path>
-      <path d="M3 10h18"></path>
-    </svg>
-  `;
+  const selectedDate = state.dashboardEventDate;
+  const items = getDashboardAttentionItems(selectedDate);
   const listIcon = `
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M9 6h10"></path>
@@ -5607,15 +5686,7 @@ function renderDashboardAttention() {
       <circle cx="5" cy="18" r="1"></circle>
     </svg>
   `;
-  const attentionPalettes = [
-    { accent: "#8b5cf6", soft: "rgba(139, 92, 246, 0.12)" },
-    { accent: "#22c55e", soft: "rgba(34, 197, 94, 0.12)" },
-    { accent: "#3b82f6", soft: "rgba(59, 130, 246, 0.12)" },
-    { accent: "#f59e0b", soft: "rgba(245, 158, 11, 0.12)" },
-    { accent: "#ec4899", soft: "rgba(236, 72, 153, 0.12)" },
-    { accent: "#14b8a6", soft: "rgba(20, 184, 166, 0.12)" },
-  ];
-  const sections = [
+  const sections = selectedDate ? [{ key: "events", title: "Events" }] : [
     { key: "events", title: "Upcoming Events" },
     { key: "tasks", title: "Upcoming Tasks" },
     { key: "projects", title: "Upcoming Projects" },
@@ -5624,13 +5695,16 @@ function renderDashboardAttention() {
     <section class="panel dashboard-attention-panel">
       <div class="panel-head">
         <div>
-          <h2>Upcoming</h2>
+          <h2>${selectedDate ? "Daily schedule" : "Upcoming"}</h2>
         </div>
         <div class="attention-panel-meta">
-          <div class="attention-chip attention-today">
-            <span class="attention-chip-icon">${calendarIcon}</span>
-            <span>${escapeHtml(todayLabel)}</span>
-          </div>
+          ${renderDatePickerControl({
+            value: selectedDate || getTodayKey(),
+            className: "dashboard-date-picker",
+            dataAttributes: "data-dashboard-event-date",
+            ariaLabel: "Choose a day to view its events",
+          })}
+          ${selectedDate ? '<button class="record-action-button" type="button" data-dashboard-upcoming>Show upcoming</button>' : ""}
           <div class="attention-chip attention-count">
             <span class="attention-chip-icon">${listIcon}</span>
             <span>${items.length} items</span>
@@ -5647,10 +5721,10 @@ function renderDashboardAttention() {
                 <span>${sectionItems.length}</span>
               </div>
               <div class="attention-list">
-                ${sectionItems.length ? sectionItems.map((item, index) => {
-                  const palette = attentionPalettes[index % attentionPalettes.length];
+                ${sectionItems.length ? sectionItems.map((item) => {
+                  const palette = item.timing ?? { color: "#7253a4", soft: "#f1ebfa" };
                   return `
-                  <button class="attention-card ${item.tone}" type="button" style="--attention-accent:${palette.accent}; --attention-accent-soft:${palette.soft};" data-attention-table="${escapeHtml(item.tableKey)}" data-attention-record="${escapeHtml(item.recordId)}">
+                  <button class="attention-card ${item.tone}" type="button" style="--attention-accent:${palette.color}; --attention-accent-soft:${palette.soft};" data-attention-table="${escapeHtml(item.tableKey)}" data-attention-record="${escapeHtml(item.recordId)}">
                     <span class="attention-card-rail" aria-hidden="true"></span>
                     <span class="attention-card-icon" aria-hidden="true">${getTableIcon(item.tableKey)}</span>
                     <div class="attention-card-main">
@@ -5682,7 +5756,7 @@ function renderDashboardAttention() {
                     </div>
                   </button>
                 `;
-                }).join("") : `<div class="attention-empty">No upcoming ${escapeHtml(section.title.toLowerCase())}.</div>`}
+                }).join("") : `<div class="attention-empty">${selectedDate ? "No events scheduled for this day." : `No ${escapeHtml(section.title.toLowerCase())}.`}</div>`}
               </div>
             </section>
           `;
@@ -5695,7 +5769,7 @@ function renderDashboardAttention() {
 function getGanttTimelineItems() {
   const taskItems = (data.tasks ?? [])
     .map((task) => {
-      const linkedProject = getProjectByName(task.project);
+      const linkedProject = getProjectByName(task.project, task.venture);
       const end = getDateAtDayStart(task.due_date);
       const start = getDateAtDayStart(task.start_date) || getDateAtDayStart(linkedProject?.start_date) || end;
       if (!start || !end) return null;
@@ -5796,7 +5870,7 @@ function renderGanttChart() {
     .slice()
     .sort((left, right) => String(left.title || "").localeCompare(String(right.title || ""), undefined, { numeric: true }))
     .map((task) => {
-      const project = getProjectByName(task.project);
+      const project = getProjectByName(task.project, task.venture);
       const end = getDateAtDayStart(task.due_date);
       const durationHours = convertDurationToHours(task.estimate);
       const durationDays = Math.max(Math.ceil(durationHours / 8), 1);
@@ -5809,6 +5883,7 @@ function renderGanttChart() {
         label: `Task · ${task.project || "No project"}${task.owner ? ` · ${task.owner}` : ""}${task.estimate ? ` · ${task.estimate}` : ""}`,
         start,
         end: end && start && end < start ? start : end,
+        timing: getScheduleTiming("tasks", task),
         parentTask: String(task.parent_task || "").trim(),
         depth: 0,
       };
@@ -5843,7 +5918,7 @@ function renderGanttChart() {
         label: `Event · ${event.project || event.type || "No project"}${event.type ? ` · ${event.type}` : ""}`,
         start,
         end: end && start && end < start ? start : end,
-        color: "orange",
+        timing: getScheduleTiming("events", event),
       };
     });
   const ganttTableOptions = [
@@ -5861,8 +5936,8 @@ function renderGanttChart() {
     const click = item.tableKey ? ` onclick="openGanttRecord('${escapeHtml(item.tableKey)}', '${escapeHtml(item.id)}')"` : "";
     const cardText = `${type === "event" ? "event" : type === "task" ? "task" : "project"}: ${item.key || item.label}`;
     return `
-      <button class="gantt-canvas-bar gantt-canvas-bar-${type} ${item.color ? `gantt-color-${item.color}` : ""}" type="button" style="--bar-left:${left}%; --bar-width:${width}%;"${click}>
-        <span>${escapeHtml(cardText)}</span>
+      <button class="gantt-canvas-bar gantt-canvas-bar-${type} ${item.color ? `gantt-color-${item.color}` : ""}" type="button" style="--bar-left:${left}%; --bar-width:${width}%;${item.timing ? `color:${item.timing.color};` : ""}"${click}>
+        <span>${item.timing ? escapeHtml(item.timing.label) + " · " : ""}${escapeHtml(cardText)}</span>
       </button>
     `;
   };
@@ -5971,6 +6046,10 @@ function renderGanttChart() {
 }
 
 function bindDashboardAttentionEvents() {
+  el.heroPanel.querySelector("[data-dashboard-upcoming]")?.addEventListener("click", () => {
+    state.dashboardEventDate = "";
+    renderHeroPanel();
+  });
   el.attentionList?.querySelectorAll("[data-attention-table]").forEach((button) => {
     button.addEventListener("click", () => {
       const { attentionTable, attentionRecord } = button.dataset;
@@ -5982,6 +6061,8 @@ function bindDashboardAttentionEvents() {
 
 function getTableIcon(key) {
   const icons = {
+    news: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>',
+    help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 2v1"/></svg>',
     dashboard: `
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
@@ -6213,11 +6294,20 @@ function renderVentureStatusBadge(status, variant = "records") {
 }
 
 function formatCell(tableKey, column, row) {
+  if (tableKey === "documents" && column === "vendor") return getDocumentVendor(row) || "—";
   if (tableKey === "documents" && column === "venture_project") {
     return getDocumentLocationLabel(row);
   }
+  if (tableKey === "tasks" && column === "completed_at") return formatTaskCompletion(row);
   if (column === "created_at") {
     return row?.createdAt ? formatDashboardDate(row.createdAt, true) : "—";
+  }
+  if (column === "owner_entity" || column === "lead_entity") {
+    const person = column === "owner_entity" ? row.owner : row.lead;
+    return String(getPersonByName(person)?.venture ?? "").trim() || "—";
+  }
+  if (column === "owner" || column === "lead") {
+    return String(row[column] ?? "").trim() || "—";
   }
   const value = row[column];
   if (value == null || value === "") return "—";
@@ -6241,6 +6331,11 @@ function formatCell(tableKey, column, row) {
 
 function renderCellMarkup(tableKey, column, row) {
   const value = formatCell(tableKey, column, row);
+  if ((tableKey === "tasks" && column === "due_date") || (tableKey === "events" && column === "start")) {
+    const timing = getScheduleTiming(tableKey, row);
+    const date = tableKey === "events" && !row.start && row.date ? formatDashboardDate(row.date) : value;
+    return timing ? `${escapeHtml(date)} <span class="timing-label" style="color:${timing.color};background:${timing.soft}">${timing.label}</span>` : escapeHtml(date);
+  }
   if (tableKey === "documents" && column === "body") {
     return `<span class="document-body-preview">${escapeHtml(value === "—" ? "" : value)}</span>`;
   }
@@ -6502,7 +6597,9 @@ function renderTaskTitleCell(row, serial, children = [], isChild = false) {
 }
 
 function renderTaskRows(rows) {
-  if (!rows.length) return `<tr class="records-empty-row"><td colspan="8"><div class="records-empty-state">No records</div></td></tr>`;
+  const columns = getTableByKey("tasks").listColumns;
+  const renderTaskCells = (row) => columns.slice(1).map((column) => `<td>${renderCellMarkup("tasks", column, row)}</td>`).join("");
+  if (!rows.length) return `<tr class="records-empty-row"><td colspan="${columns.length + 2}"><div class="records-empty-state">No records</div></td></tr>`;
   const { rootRows, childrenByParentId } = buildTaskHierarchy(rows);
 
   return rootRows.map((row, index) => {
@@ -6512,12 +6609,9 @@ function renderTaskRows(rows) {
       <tr data-open-detail="tasks" data-record-id="${escapeHtml(row.id)}" class="task-parent-row">
         <td class="records-serial-cell">${renderSerialNumber(index + 1)}</td>
         <td>${renderTaskTitleCell(row, index + 1, children, false)}</td>
-        <td>${renderCellMarkup("tasks", "status", row)}</td>
-        <td>${renderCellMarkup("tasks", "owner", row)}</td>
-        <td>${renderCellMarkup("tasks", "priority", row)}</td>
-        <td>${renderCellMarkup("tasks", "created_at", row)}</td>
-        <td>${renderCellMarkup("tasks", "due_date", row)}</td>
+        ${renderTaskCells(row)}
         <td class="records-actions-cell">
+          <button class="record-action-button" type="button" data-record-action="copy" data-record-id="${escapeHtml(row.id)}">Copy</button>
           ${renderRecordActionIconButton("edit", `Edit ${row.title || "task"}`, `data-record-action="edit" data-record-id="${escapeHtml(row.id)}"`)}
           ${renderRecordActionIconButton("delete", `Delete ${row.title || "task"}`, `data-record-action="delete" data-record-id="${escapeHtml(row.id)}"`)}
         </td>
@@ -6529,13 +6623,10 @@ function renderTaskRows(rows) {
         <tr data-open-detail="tasks" data-record-id="${escapeHtml(child.id)}" class="task-child-row">
           <td class="records-serial-cell"></td>
           <td>${renderTaskTitleCell(child, `${index + 1}.${childIndex + 1}`, [], true)}</td>
-          <td>${renderCellMarkup("tasks", "status", child)}</td>
-          <td>${renderCellMarkup("tasks", "owner", child)}</td>
-          <td>${renderCellMarkup("tasks", "priority", child)}</td>
-          <td>${renderCellMarkup("tasks", "created_at", child)}</td>
-          <td>${renderCellMarkup("tasks", "due_date", child)}</td>
+          ${renderTaskCells(child)}
           <td class="records-actions-cell">
-            ${renderRecordActionIconButton("edit", `Edit ${child.title || "task"}`, `data-record-action="edit" data-record-id="${escapeHtml(child.id)}"`)}
+            <button class="record-action-button" type="button" data-record-action="copy" data-record-id="${escapeHtml(child.id)}">Copy</button>
+          ${renderRecordActionIconButton("edit", `Edit ${child.title || "task"}`, `data-record-action="edit" data-record-id="${escapeHtml(child.id)}"`)}
             ${renderRecordActionIconButton("delete", `Delete ${child.title || "task"}`, `data-record-action="delete" data-record-id="${escapeHtml(child.id)}"`)}
           </td>
         </tr>
@@ -6649,6 +6740,12 @@ function toggleArchiveView(table) {
 function renderRecordsToolbar(table, rows, filters, ventureOptions, projectOptions) {
   const showVentureFilter = ventureOptions.length > 0;
   const showProjectFilter = projectOptions.length > 0;
+  const showWorkflowStatus = table.key === "tasks" || table.key === "projects";
+  const workflowStatuses = showWorkflowStatus ? normalizeOptionList([
+    ...(table.fields.find((field) => field.name === "status")?.options ?? []),
+    ...getFilterOptions(table.key, "status"),
+    ...(filters.status === "all" ? [] : [filters.status]),
+  ]) : [];
   const documentTypeOptions = table.key === "documents" ? getFilterOptions("documents", "type") : [];
   const documentStatusOptions = table.key === "documents" ? getFilterOptions("documents", "status") : [];
   const eventTypeOptions = table.key === "events" ? getFilterOptions("events", "type") : [];
@@ -6659,6 +6756,7 @@ function renderRecordsToolbar(table, rows, filters, ventureOptions, projectOptio
   const archivedCount = showArchiveToggle ? data[table.key].filter(isRecordArchived).length : 0;
   const toolbarClasses = [
     "records-toolbar",
+    showWorkflowStatus ? "has-workflow-status" : "",
     showArchiveToggle ? "has-archive-toggle" : "",
     showArchiveToggle && archiveViewMode === "archived" ? "is-archived-mode" : "",
   ].filter(Boolean).join(" ");
@@ -6677,6 +6775,14 @@ function renderRecordsToolbar(table, rows, filters, ventureOptions, projectOptio
         ${showArchiveToggle ? renderArchiveMobileBackButton(archiveViewMode) : ""}
         <input id="records-search" class="records-search" type="search" placeholder="${searchPlaceholder}" value="${escapeHtml(state.search)}" />
       </div>
+      ${showWorkflowStatus ? `
+        <label class="records-filter workflow-status-filter">
+          <select id="records-status-filter" aria-label="Filter by status">
+            <option value="all" ${filters.status === "all" ? "selected" : ""}>All statuses</option>
+            ${workflowStatuses.map((status) => `<option value="${escapeHtml(status)}" ${filters.status === status ? "selected" : ""}>${escapeHtml(status)}</option>`).join("")}
+          </select>
+        </label>
+      ` : ""}
       <div class="records-toolbar-actions">
         <div class="records-toolbar-options">
           ${showVentureFilter ? `
@@ -6750,6 +6856,20 @@ function renderRecordsToolbar(table, rows, filters, ventureOptions, projectOptio
   `;
 }
 
+function renderDocumentFilters(filters) {
+  const vendors = sortStringsAlpha(normalizeOptionList([...data.documents.map(getDocumentVendor), filters.vendor]));
+  const months = normalizeOptionList([...data.documents.map(getDocumentMonth), filters.month]).sort().reverse();
+  const monthFormat = new Intl.DateTimeFormat("en", { year: "numeric", month: "long", timeZone: "UTC" });
+  return `<div class="document-filters">
+    <label>Vendor<select aria-label="Filter documents by vendor" data-document-filter="vendor"><option value="">All vendors</option>
+      ${vendors.map(v => `<option value="${escapeHtml(v)}" ${filters.vendor === v ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+    </select></label>
+    <label>Month<select aria-label="Filter documents by month" data-document-filter="month"><option value="">All months</option>
+      ${months.map(m => `<option value="${escapeHtml(m)}" ${filters.month === m ? "selected" : ""}>${monthFormat.format(new Date(m + "-01T00:00:00Z"))}</option>`).join("")}
+    </select></label>
+  </div>`;
+}
+
 function renderRecordsTable(table) {
   const rows = getFilteredAndSortedRows(table);
   const filters = getRecordFilterState(table.key);
@@ -6758,8 +6878,11 @@ function renderRecordsTable(table) {
   const toolbar = renderRecordsToolbar(table, rows, filters, ventureOptions, projectOptions);
   const getColumnHeaderLabel = (column) => {
     if (table.key === "documents" && column === "venture_project") return "venture(project)";
+    if (column === "owner_entity" || column === "lead_entity") return "Entity";
+    if (column === "completed_at") return "Completed At";
     if (column === "created_at") return "Created At";
-    return titleCaseKey(column);
+    const label = titleCaseKey(column);
+    return table.key === "tasks" ? label.charAt(0).toUpperCase() + label.slice(1) : label;
   };
 
   if (table.key === "people") {
@@ -6773,9 +6896,7 @@ function renderRecordsTable(table) {
     `;
   }
 
-  const headers = table.key === "tasks"
-    ? `<th class="records-serial-head">S. No.</th><th>Title</th><th>Status</th><th>Owner</th><th>Priority</th><th>Created At</th><th>Due date</th><th>Actions</th>`
-    : `<th class="records-serial-head">S. No.</th>${table.listColumns.map((column) => `<th>${escapeHtml(getColumnHeaderLabel(column))}</th>`).join("")}<th>Actions</th>`;
+  const headers = `<th class="records-serial-head">S. No.</th>${table.listColumns.map((column) => `<th>${escapeHtml(getColumnHeaderLabel(column))}</th>`).join("")}<th>Actions</th>`;
   const body = table.key === "tasks" ? renderTaskRows(rows) : renderRecordsBody(table, rows);
   const tableWrapClass = table.key === "transactions"
     ? "records-table-wrap records-table-wrap-fixed-total"
@@ -6783,7 +6904,7 @@ function renderRecordsTable(table) {
 
   return `
     <div class="page-view page-view-records">
-      ${toolbar}
+      ${table.key === "documents" ? `<div>${toolbar}${renderDocumentFilters(filters)}</div>` : toolbar}
       <div class="${tableWrapClass}">
         <table class="records-table">
           <thead>
@@ -6814,6 +6935,7 @@ function bindRecordRowActions(table) {
         const visitUrl = getRecordVisitUrl(record);
         if (visitUrl) window.open(visitUrl, "_blank", "noopener,noreferrer");
       }
+      if (recordAction === "copy" && table.key === "tasks") openTaskCopy(recordId);
       if (recordAction === "edit") {
         openForm(table.key, recordId);
       }
@@ -6904,6 +7026,55 @@ function getActiveDetailRecord() {
   return record ? { table, record } : null;
 }
 
+function isVisibleUpdate(doc, user) {
+  if (!user || doc.include_in_news !== true || doc.status !== "Final") return false;
+  if (!user.table_access?.includes("documents")) return false;
+  if (user.venture_scope !== "All ventures" && user.venture_scope !== doc.venture) return false;
+  if (!["Internal", "Client-visible", "Contractor-visible"].includes(doc.permission)) return false;
+  if (user.role === "Client") return doc.permission === "Client-visible";
+  if (user.role === "Contractor") return doc.permission === "Contractor-visible";
+  return ["Admin", "Founder", "Partner", "Employee"].includes(user.role);
+}
+
+function renderNewsPage() {
+  const updates = data.documents.filter(doc => isVisibleUpdate(doc, state.currentUser))
+    .sort((a, b) => String(b.date || b.createdAt || "").localeCompare(String(a.date || a.createdAt || "")) || getRecordAddedAt(b) - getRecordAddedAt(a));
+  const canCreate = state.currentUser?.table_access?.includes("documents")
+    && getVisibleFields(getTableByKey("documents")).some(field => field.name === "include_in_news");
+  return `<section class="resource-page"><div class="panel-head row"><h2>News &amp; Updates</h2>
+    ${canCreate ? '<button class="record-action-button" type="button" data-new-update>New update</button>' : ""}</div>
+    ${updates.length ? updates.map(doc => `<article class="resource-entry">
+      <p class="resource-meta">${escapeHtml([doc.date || getDateOnlyKey(doc.createdAt), doc.venture].filter(Boolean).join(" · "))}</p>
+      <h3>${escapeHtml(doc.title)}</h3><p class="update-body">${escapeHtml(doc.body || "")}</p>
+    </article>`).join("") : "<p>No updates to show yet.</p>"}
+    <a href="?view=help#publish-updates">How to publish an update</a>
+  </section>`;
+}
+
+function renderHelpPage() {
+  return `<section class="resource-page"><h2>Help &amp; Support</h2>
+    <article class="resource-entry"><h3>Review upcoming work</h3>
+      <p>Open the <a href="?view=dashboard">Dashboard</a> for scheduled work. Choose a day with the calendar to see only its events, including events spanning several days. Select Show upcoming to return to the overview. Red marks an overdue task or a past event. Amber means today or ongoing, blue means the next seven days, and purple means later. Finished tasks have no urgency label.</p>
+    </article>
+    <article class="resource-entry"><h3>Update a task</h3>
+      <p>In <a href="?view=tasks">Tasks</a>, choose a status to narrow the list. Open Edit on a task, select any tasks it depends on, and use Dependency comment to record what your team or client owes. Save Task keeps the changes.</p>
+    </article>
+    <article class="resource-entry"><h3>Copy a task to another client</h3>
+      <p>Choose Copy on a task row, select the destination venture and project, and assign an owner. The draft carries over the title, priority, and estimate. Review the suggested title and due date, then choose Create Task.</p>
+    </article>
+    <article class="resource-entry"><h3>Find a vendor document</h3>
+      <p>Open <a href="?view=documents">Documents/Notes</a>, choose a vendor and month, then search by title. Month uses the document date, or the creation month when no date is set. Enter the vendor in the document editor if its venture is not already a vendor.</p>
+    </article>
+    <article class="resource-entry" id="publish-updates"><h3>Publish an update</h3>
+      <p>Create or edit a document in <a href="?view=documents">Documents/Notes</a>. Add a title and body, select its venture and audience under Permission, set Status to Final, and check “Show final document in News &amp; Updates”. Save to publish. Uncheck the box and save to withdraw it. Restricted documents stay out of the feed.</p>
+    </article>
+    <article class="resource-entry"><h3>Frequently asked questions</h3>
+      <details><summary>Why is a record missing from my list?</summary><p>Clear the search and reset each filter to All. For projects, also check Archived records.</p></details>
+      <details><summary>How do I report a glitch?</summary><p>Give your workspace administrator the page name, the steps that caused the issue, and what you expected. Include the device and browser so they can reproduce it.</p></details>
+    </article>
+  </section>`;
+}
+
 function renderHeroPanel() {
   captureDetailTreeScroll();
   const detail = getActiveDetailRecord();
@@ -6920,6 +7091,7 @@ function renderHeroPanel() {
           goBackFromDetail();
           return;
         }
+        if (action === "copy" && detail.table.key === "tasks") openTaskCopy(detail.record.id);
         if (action === "edit") openForm(detail.table.key, detail.record.id);
         if (action === "share") {
           openShareModal(detail.table, detail.record);
@@ -6956,6 +7128,18 @@ function renderHeroPanel() {
     return;
   }
 
+  if (state.activeNav === "news") {
+    el.heroPanel.innerHTML = renderNewsPage();
+    el.heroPanel.querySelector("[data-new-update]")?.addEventListener("click", () => {
+      openForm("documents");
+      el.formElement.elements.include_in_news.checked = true;
+    });
+    return;
+  }
+  if (state.activeNav === "help") {
+    el.heroPanel.innerHTML = renderHelpPage();
+    return;
+  }
   if (state.activeNav === "dashboard") {
     el.heroPanel.innerHTML = `
       <div class="page-view page-view-dashboard">
@@ -7044,6 +7228,12 @@ function renderHeroPanel() {
   el.recordsTypeFilter = document.getElementById("records-type-filter");
   el.recordsStatusFilter = document.getElementById("records-status-filter");
   el.recordsOrderFilter = document.getElementById("records-order-filter");
+  el.heroPanel.querySelectorAll("[data-document-filter]").forEach(select => {
+    select.addEventListener("change", () => {
+      getRecordFilterState(table.key)[select.dataset.documentFilter] = select.value;
+      refreshTableView(table);
+    });
+  });
   bindArchiveViewActions(table);
   if (el.recordsVentureFilter) {
     el.recordsVentureFilter.addEventListener("change", (event) => {
@@ -8102,14 +8292,13 @@ function renderField(field, record = null, currentTableKey = "") {
   const relation = getRelationConfig(field.name);
   const relationOptions = relation ? getRelationOptions(field.name, currentTableKey, record) : [];
   const sortedRelationOptions = sortOptionsAlpha(relationOptions);
-  const selectedValues = Array.isArray(record?.[field.name])
-    ? record[field.name].map((value) => String(value))
-    : fieldValue
-      ? [String(fieldValue)]
-      : [];
   const isPeopleRelation = Boolean(relation) && (
     relation.table === "people" || (Array.isArray(relation.tables) && relation.tables.includes("people"))
   );
+  const selectionValue = isPeopleRelation ? record?.[field.name] ?? fieldValue : fieldValue;
+  const selectedValues = Array.isArray(record?.[field.name])
+    ? record[field.name].map((value) => String(value))
+    : selectionValue ? [String(selectionValue)] : [];
 
   if (currentTableKey === "tasks" && (field.name === "estimate" || field.name === "time_logged")) {
     return renderDurationField(field, record);
@@ -8318,7 +8507,34 @@ function renderAdminUserForm(user = null) {
   `;
 }
 
-function openForm(key, recordId = null) {
+function openTaskCopy(id) {
+  const source = data.tasks.find(task => task.id === id);
+  if (!source) return;
+  const statuses = getTableByKey("tasks").fields.find(field => field.name === "status")?.options ?? [];
+  const draft = {
+    title: source.title,
+    priority: source.priority,
+    estimate: source.estimate,
+    status: statuses.includes("To-Do") ? "To-Do" : "",
+  };
+  openForm("tasks", null, draft);
+  el.modalTitle.textContent = "Copy task";
+  el.modalSubtitle.textContent = "Choose the destination client (venture), project, owner, and due date.";
+  state.modalMode = "copy";
+  const { title, venture } = el.formElement.elements;
+  // Task links use titles. Give the copy a distinct, editable title.
+  let suggested = source.title ?? "";
+  venture?.addEventListener("change", () => {
+    if (!title || title.value !== suggested || !venture.value) return;
+    const base = `${source.title} (${venture.value})`;
+    suggested = base;
+    let number = 2;
+    while (data.tasks.some(task => String(task.title ?? "").trim() === suggested)) suggested = `${base} ${number++}`;
+    title.value = suggested;
+  });
+}
+
+function openForm(key, recordId = null, draft = null) {
   const table = tables.find((item) => item.key === key);
   if (!table) return;
   const record = recordId ? data[key].find((item) => item.id === recordId) ?? null : null;
@@ -8331,7 +8547,24 @@ function openForm(key, recordId = null) {
   el.modalTitle.textContent = `${record ? "Edit" : "Add"} ${entityLabel}`;
   const visibleFields = getVisibleFields(table);
   el.modalSubtitle.textContent = `${visibleFields.length} fields`;
-  el.form.innerHTML = visibleFields.map((field) => renderField(field, record, key)).join("");
+  if (draft) el.form.replaceChildren();
+  el.form.innerHTML = visibleFields.map((field) => renderField(field, record ?? draft, key)).join("");
+  if (key === "tasks") {
+    const status = el.form.querySelector('select[name="status"]');
+    if (status) {
+      const completion = document.createElement("small");
+      completion.className = "form-hint";
+      status.after(completion);
+      const updateCompletion = () => {
+        completion.hidden = status.value !== "Done";
+        completion.textContent = record?.status === "Done"
+          ? `Completed At: ${formatTaskCompletion(record)}`
+          : "Completion date and time will be recorded when you save.";
+      };
+      updateCompletion();
+      status.addEventListener("change", updateCompletion);
+    }
+  }
   el.saveButton.textContent = `${record ? "Save" : "Create"} ${entityLabel}`;
   setFormMessage("");
   el.modal.classList.add("open");
@@ -8456,6 +8689,12 @@ function selectDatePickerDate(field, dateKey) {
   const input = field?.querySelector("[data-date-value]");
   if (!(field instanceof HTMLElement) || !(input instanceof HTMLInputElement) || !normalized) return;
   updateDatePickerValue(field, normalized, { close: true });
+  if (input.hasAttribute("data-dashboard-event-date") && state.activeNav === "dashboard") {
+    state.dashboardEventDate = normalized;
+    renderHeroPanel();
+    el.heroPanel.querySelector(".dashboard-date-picker [data-date-trigger]")?.focus();
+    return;
+  }
   if (input.dataset.ganttDate != null && state.activeNav === "gantt") {
     const nextStart = getDateAtDayStart(normalized);
     if (!nextStart) return;
@@ -8538,6 +8777,7 @@ function setSaveButtonLoading(isLoading, label = "Saving...") {
 }
 
 function syncBodyModalState() {
+  el.modal?.setAttribute("aria-hidden", String(!el.modal.classList.contains("open")));
   if (el.modal?.classList.contains("open") || el.confirmModal?.classList.contains("open")) {
     document.body.classList.add("modal-open");
   } else {
@@ -8787,7 +9027,10 @@ function bindInlinePrimaryContactComposer() {
 function normalizeHierarchicalRecord(tableKey, record, currentRecordId = "") {
   if (tableKey === "tasks") {
     const parentTaskTitle = String(record.parent_task ?? "").trim();
-    const parentTaskRow = parentTaskTitle ? getTaskByTitle(parentTaskTitle) : null;
+    const parentTaskRow = parentTaskTitle
+      ? data.tasks.find(task => task.title === parentTaskTitle && task.project === record.project && task.venture === record.venture)
+        ?? getTaskByTitle(parentTaskTitle)
+      : null;
     if (parentTaskRow && String(parentTaskRow.id ?? "") !== String(currentRecordId)) {
       record.parent_task = String(parentTaskRow.title ?? "").trim();
       if (parentTaskRow.project) {
@@ -8800,7 +9043,7 @@ function normalizeHierarchicalRecord(tableKey, record, currentRecordId = "") {
       record.parent_task = "";
     }
 
-    const projectRow = String(record.project ?? "").trim() ? getProjectByName(String(record.project).trim()) : null;
+    const projectRow = String(record.project ?? "").trim() ? getProjectByName(String(record.project).trim(), record.venture) : null;
     if (projectRow?.venture) {
       record.venture = String(projectRow.venture).trim();
     }
@@ -8973,17 +9216,18 @@ function buildRecordFromForm(table) {
     record[field.name] = rawValue;
   });
 
-  if (table.key === "tasks") {
-    const linkedProject = data.projects.find((item) => item.name === record.project) ?? null;
-    if (linkedProject?.venture) {
-      record.venture = linkedProject.venture;
-    }
-  }
-
   return normalizeHierarchicalRecord(table.key, record, state.editingRecordId ?? "");
 }
 
 function validateRecordBeforeSave(table, record) {
+  if (table.key === "tasks" && state.modalMode === "copy") {
+    if (!record.venture || !data.projects.some(project => project.name === record.project && project.venture === record.venture)) {
+      return { valid: false, message: "Choose a destination client and one of its projects." };
+    }
+    if (data.tasks.some(task => String(task.title).trim() === record.title)) {
+      return { valid: false, message: "Choose a distinct title so task links point to this copy." };
+    }
+  }
   return { valid: true, message: "" };
 }
 

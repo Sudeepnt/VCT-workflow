@@ -31,3 +31,14 @@ Required GitHub repository secrets:
 ## Current state
 
 The previous Supabase project credentials were removed from source. The app now stays disconnected until new Supabase credentials are added to `config.js`.
+
+## Task completion time
+
+After creating the core tables, run `supabase-task-completion.sql` in the target Supabase database before releasing the frontend. The database records when a task enters Done, clears the time when it reopens, and preserves the time on other edits. Previously completed tasks without a recorded time show “Not recorded”.
+
+## Regression tests
+
+Run `npm ci`, then `npx playwright-core install chromium` once and `npm test`.
+The suite uses a temporary PostgreSQL database and local browser fixtures. It does
+not connect to the production database. Set `VCT_BASE_REF` to an earlier Git
+ref to also compare screens outside the release scope.
