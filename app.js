@@ -4280,8 +4280,8 @@ function renderTaskComments(task) {
     <p class="form-message" role="status">${escapeHtml(state.taskCommentsError[taskId] ?? "")}</p>
     <div class="task-comment-list">
       ${state.taskCommentsLoading[taskId] ? '<p>Loading comments…</p>' : ""}
-      ${comments.map(comment => `<article class="task-comment-row"><p>${escapeHtml(comment.content)}</p><span>${escapeHtml(comment.author_label)}</span><time datetime="${escapeHtml(comment.created_at)}">${escapeHtml(taskCompletionFormatter.format(new Date(comment.created_at)))} IST</time></article>`).join("")}
-      ${legacy ? `<article class="task-comment-row task-comment-legacy"><p>${escapeHtml(legacy)}</p><span>Earlier dependency comment</span><span>Date not recorded</span></article>` : ""}
+      ${comments.map(comment => `<article class="task-comment-row"><time datetime="${escapeHtml(comment.created_at)}">${escapeHtml(taskCompletionFormatter.format(new Date(comment.created_at)))} IST</time><span>${escapeHtml(comment.author_label)}</span><p>${escapeHtml(comment.content)}</p></article>`).join("")}
+      ${legacy ? `<article class="task-comment-row task-comment-legacy"><span>Date not recorded</span><span title="Earlier dependency comment">User not recorded</span><p>${escapeHtml(legacy)}</p></article>` : ""}
       ${!comments.length && !legacy && !state.taskCommentsLoading[taskId] ? '<p class="detail-empty">No comments yet.</p>' : ""}
     </div>
   </section>`;
