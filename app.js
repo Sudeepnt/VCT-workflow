@@ -2945,7 +2945,9 @@ function getFilteredAndSortedRows(table) {
 
     if (table.key === "documents") {
       if (filters.vendor && getDocumentVendor(row) !== filters.vendor) return false;
-      if (filters.month && getDocumentMonth(row) !== filters.month) return false;
+      const documentMonth = getDocumentMonth(row);
+      if (filters.month && documentMonth.slice(5, 7) !== filters.month) return false;
+      if (filters.year && documentMonth.slice(0, 4) !== filters.year) return false;
     }
 
     if (filters.venture !== "all") {
@@ -6927,14 +6929,23 @@ function renderRecordsToolbar(table, rows, filters, ventureOptions, projectOptio
 
 function renderDocumentFilters(filters) {
   const vendors = sortStringsAlpha(normalizeOptionList([...data.documents.map(getDocumentVendor), filters.vendor]));
-  const months = normalizeOptionList([...data.documents.map(getDocumentMonth), filters.month]).sort().reverse();
-  const monthFormat = new Intl.DateTimeFormat("en", { year: "numeric", month: "long", timeZone: "UTC" });
+  const currentYear = Number(getTodayKey().slice(0, 4));
+  const years = normalizeOptionList([
+    ...Array.from({ length: 11 }, (_, i) => String(currentYear - 5 + i)),
+    ...data.documents.map(getDocumentMonth).filter(Boolean).map(value => value.slice(0, 4)),
+    filters.year,
+  ]).sort().reverse();
+  const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
+  const monthFormat = new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" });
   return `<div class="document-filters">
     <label>Vendor<select aria-label="Filter documents by vendor" data-document-filter="vendor"><option value="">All vendors</option>
       ${vendors.map(v => `<option value="${escapeHtml(v)}" ${filters.vendor === v ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}
     </select></label>
     <label>Month<select aria-label="Filter documents by month" data-document-filter="month"><option value="">All months</option>
-      ${months.map(m => `<option value="${escapeHtml(m)}" ${filters.month === m ? "selected" : ""}>${monthFormat.format(new Date(m + "-01T00:00:00Z"))}</option>`).join("")}
+      ${months.map(m => `<option value="${escapeHtml(m)}" ${filters.month === m ? "selected" : ""}>${monthFormat.format(new Date("2000-" + m + "-01T00:00:00Z"))}</option>`).join("")}
+    </select></label>
+    <label>Year<select aria-label="Filter documents by year" data-document-filter="year"><option value="">All years</option>
+      ${years.map(year => `<option value="${escapeHtml(year)}" ${filters.year === year ? "selected" : ""}>${escapeHtml(year)}</option>`).join("")}
     </select></label>
   </div>`;
 }
@@ -7133,7 +7144,7 @@ function renderHelpPage() {
       <p>Choose Copy on a task row, select the destination venture and project, and assign an owner. The draft carries over the title, priority, and estimate. Review the suggested title and due date, then choose Create Task.</p>
     </article>
     <article class="resource-entry"><h3>Find a vendor document</h3>
-      <p>Open <a href="?view=documents">Documents/Notes</a>, choose a vendor and month, then search by title. Month uses the document date, or the creation month when no date is set. Enter the vendor in the document editor if its venture is not already a vendor.</p>
+      <p>Open <a href="?view=documents">Documents/Notes</a>, choose a vendor, month and year, then search by title. Month uses the document date, or the creation month when no date is set. Enter the vendor in the document editor if its venture is not already a vendor.</p>
     </article>
     <article class="resource-entry" id="publish-updates"><h3>Publish an update</h3>
       <p>Create or edit a document in <a href="?view=documents">Documents/Notes</a>. Add a title and body, select its venture and audience under Permission, set Status to Final, and check “Show final document in News &amp; Updates”. Save to publish. Uncheck the box and save to withdraw it. Restricted documents stay out of the feed.</p>

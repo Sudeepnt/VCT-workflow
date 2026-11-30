@@ -356,7 +356,14 @@ const documents = [
     assert.match(await p.locator('tbody').innerText(),/Archived project/);
     await nav(p,'documents');
     const vendor=p.getByLabel('Filter documents by vendor'), month=p.getByLabel('Filter documents by month');
-    await vendor.selectOption('Client B');await month.selectOption(today.slice(0,7));
+    await vendor.selectOption('Client B');
+    const year=p.getByLabel('Filter documents by year');
+    assert.equal(await month.locator('option').count(),13);
+    await month.selectOption('01'); await year.selectOption('2025');
+    assert.deepEqual(await p.locator('tbody tr[data-record-id]').evaluateAll(rows => rows.map(r=>r.dataset.recordId)),['older']);
+    await year.selectOption(today.slice(0,4));
+    assert.equal(await p.locator('tbody tr[data-record-id]').count(),0);
+    await month.selectOption(today.slice(5,7));
     assert.equal(await p.locator('tbody tr[data-record-id]').count(),2);
     await p.locator('#records-status-filter').selectOption('Draft');
     assert.match(await p.locator('tbody').innerText(),/Draft announcement/);
