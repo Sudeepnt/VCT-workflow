@@ -39,6 +39,9 @@ const documents = [
   try {
     const schema = fs.readFileSync('supabase-core-schema.sql','utf8');
     for (const table of ['tasks','documents','people']) await db.exec(schema.match(new RegExp('create table if not exists public\\.'+table+' [\\s\\S]*?\\);'))[0]);
+    await db.exec("create role anon; create role authenticated;");
+    await db.exec(fs.readFileSync('supabase/migrations/20261130133343_task_comments.sql', 'utf8'));
+    let commentFailure = false;
     let dbWrites = 0;
     async function save(table, method, payload, id) {
       const names = Object.keys(payload);
@@ -56,11 +59,11 @@ const documents = [
       const page = await browser.newPage({viewport});
       page.setDefaultTimeout(4000);
       const errors=[];
-      page.on('pageerror', error=>errors.push(error.message));
+      page.on('pageerror', error=>{ console.error(error.stack); errors.push(error.message); });
       await page.routeWebSocket('**/realtime/**',ws=>{
         ws.onMessage(message => {
           const m=JSON.parse(message);
-          ws.send(JSON.stringify({event:'phx_reply',topic:m.topic,ref:m.ref,payload:{response:{postgres_changes:[]},status:'ok'}}));
+          ws.send(JSON.stringify(Array.isArray(m) ? [m[0],m[1],m[2],'phx_reply',{response:{postgres_changes:[]},status:'ok'}] : {event:'phx_reply',topic:m.topic,ref:m.ref,payload:{response:{postgres_changes:[]},status:'ok'}}));
         });
       });
       const file=(name)=>isBaseline?execFileSync('git',['show',baselineRef+':'+name]):fs.readFileSync(name);
@@ -76,6 +79,13 @@ const documents = [
         if (path.endsWith('.avif')) return route.fulfill({contentType:'image/avif',body:fs.readFileSync(path.slice(1))});
         if (path.startsWith('/rest/v1/rpc/')) return route.fulfill({json:path.includes('keepalive')?true:[]});
         const table=path.split('/').pop(), method=request.method();
+        if (table === 'task_comments') {
+          const taskId = url.searchParams.get('task_id')?.slice(3);
+          if (method === 'GET') return route.fulfill({json: await sql('select * from task_comments where task_id=$1 order by created_at desc,id desc', [taskId])});
+          assert.equal(method, 'POST');
+          if (commentFailure) return route.fulfill({status:503,json:{message:'Temporary save failure'}});
+          return route.fulfill({status:201,json:await save(table,method,request.postDataJSON())});
+        }
         if (table==='tasks'||table==='documents'||table==='people') {
           if(method==='GET') return route.fulfill({json:await sql('select * from '+table+' order by created_at desc,id')});
           assert.ok(!isBaseline);
@@ -177,14 +187,14 @@ const documents = [
     const modal=p.locator('#modal');
     const field = n => modal.locator(`[name="${n}"]`);
     assert.equal(await field('owner').inputValue(),'Sam (Jr.)');
-    await field('dependency_comment').fill('Team: verify\nClient: confirm <deadline>');
+    assert.equal(await field('dependency_comment').count(), 0);
     await field('status').selectOption('Done');
     await modal.getByRole('button',{name:'Save Task'}).click();
     await p.locator('#modal.open').waitFor({state:'detached'});
     let saved=(await sql("select * from tasks where id='child'"))[0];
     assert.ok(saved.completed_at);
     assert.deepEqual(saved.depends_on,['Review accounts']);
-    assert.equal(saved.custom_fields.dependency_comment,'Team: verify\nClient: confirm <deadline>');
+    assert.equal(saved.custom_fields.dependency_comment, undefined);
     const firstCompletion=saved.completed_at.toISOString();
     await status.selectOption('all');
     await p.getByRole('button',{name:'Edit Verify documents'}).click();
@@ -204,7 +214,7 @@ const documents = [
     }
     await parent.getByRole('button',{name:'Copy',exact:true}).click();
     assert.equal(await field('owner').inputValue(),'');
-    assert.equal(await field('dependency_comment').inputValue(),'');
+    assert.equal(await field('dependency_comment').count(),0);
     await field('venture').selectOption('Client B');
     await field('project').selectOption('Monthly work');
     await field('owner').selectOption('Sam (Jr.)');
@@ -222,6 +232,50 @@ const documents = [
     await p.locator('#close-button').click();
     assert.equal(dbWrites,5);
     console.log('Task completion, status/search, dependency comment, and cross-client copy passed through the real save flow and SQL trigger.');
+    // Comment history survives reloads, errors, task switches, and unrelated edits.
+    await nav(p,'tasks');
+    await parent.locator('td').first().click();
+    const comments = p.getByRole('region', {name:'Task comments'});
+    await comments.getByText('Client A confidential text', {exact:true}).waitFor();
+    assert.ok(await comments.getByText('Date not recorded', {exact:true}).isVisible());
+    assert.ok(await p.evaluate(() => document.querySelector('.task-comments').compareDocumentPosition(document.querySelector('.detail-linked-groups')) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const addComment = async content => {
+      await comments.getByLabel('Add a comment', {exact:true}).fill(content);
+      await comments.getByRole('button',{name:'Add comment',exact:true}).click();
+      await comments.locator('.task-comment-row p').getByText(content,{exact:true}).waitFor();
+    };
+    await addComment('Team: verify <deadline>');
+    await addComment('Client: send confirmation');
+    assert.deepEqual(await comments.locator('.task-comment-row p').allTextContents(),['Client: send confirmation','Team: verify <deadline>','Client A confidential text']);
+    assert.equal(await comments.locator('time').count(),2);
+    assert.match(await comments.locator('time').first().innerText(),/IST/);
+    assert.equal(await comments.locator('deadline').count(),0);
+    commentFailure = true;
+    await comments.getByLabel('Add a comment',{exact:true}).fill('Unsaved draft');
+    await comments.getByRole('button',{name:'Add comment',exact:true}).click();
+    await comments.getByText(/Temporary save failure/).waitFor();
+    assert.equal(await comments.getByLabel('Add a comment',{exact:true}).inputValue(),'Unsaved draft');
+    commentFailure = false;
+    await nav(p,'tasks');
+    await p.locator('tr[data-record-id="other"] td').first().click();
+    assert.equal(await comments.getByLabel('Add a comment',{exact:true}).inputValue(),'');
+    assert.ok(!(await comments.innerText()).includes('Client A confidential text'));
+    await p.reload();
+    await nav(p,'tasks');
+    await p.locator('tr[data-record-id="parent"] td').first().click();
+    await comments.getByText('Client: send confirmation',{exact:true}).waitFor();
+    assert.equal((await sql('select count(*)::int as count from task_comments'))[0].count,2);
+    assert.equal((await sql("select custom_fields from tasks where id='parent'"))[0].custom_fields.other,'keep');
+    await nav(p,'tasks');
+    const timings = await p.evaluate(() => {
+      const date = n => { const d = new Date(getTodayKey() + 'T12:00:00'); d.setDate(d.getDate()+n); return getDateOnlyKey(d.toISOString()); };
+      return [-1,0,1,7,8].map(n => ({task:getScheduleTiming('tasks',{due_date:date(n),status:'To-Do'}).label,event:getScheduleTiming('events',{date:date(n)}).label}));
+    });
+    assert.deepEqual(timings.map(t=>t.task),['Overdue','Due Today','Upcoming','Upcoming','Future']);
+    assert.deepEqual(timings.map(t=>t.event),['Overdue','Due Today','Upcoming','Upcoming','Future']);
+    assert.deepEqual(await p.locator('.timing-legend .timing-label').allTextContents(),['Overdue','Due Today','Upcoming','Future']);
+    assert.equal(await p.evaluate(() => getScheduleTiming('tasks',{due_date:getTodayKey(),status:'Done'})),null);
+    console.log('Comment history, legacy retention, task isolation, save failure, reload and all timing boundaries passed.');
     // Carry a cancelled task draft into unrelated record views.
     await nav(p, 'tasks');
     await p.getByRole('button', {name: 'Edit Verify documents'}).click();
@@ -370,6 +424,11 @@ const documents = [
     await nav(p, 'people');
     await profile('unassigned-person').click();
     assert.equal((await profileVenture.innerText()).trim(), '—');
+    await nav(p,'tasks');
+    await p.locator('tr[data-record-id="parent"] td').first().click();
+    assert.ok(await comments.getByRole('button',{name:'Add comment',exact:true}).isVisible());
+    const commentBounds = await comments.boundingBox();
+    assert.ok(commentBounds.x >= 0 && commentBounds.x + commentBounds.width <= 391);
     assert.deepEqual(current.errors,[]);
     console.log('Historical, multi-day and empty dates, Gantt, mobile navigation and no browser exceptions verified.');
   } finally { await browser.close(); await db.close(); }

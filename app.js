@@ -1527,6 +1527,11 @@ const state = {
   auditLogs: [],
   auditLogsLoading: false,
   auditLogError: "",
+  taskComments: {},
+  taskCommentsLoading: {},
+  taskCommentsError: {},
+  taskCommentDrafts: {},
+  taskCommentsSaving: {},
   recordSharedNotes: {},
   recordSharedNotesLoading: {},
   recordSharedNotesError: {},
@@ -4242,13 +4247,86 @@ function renderRecordSharedNotesSection(tableKey, recordId) {
   `;
 }
 
+async function loadTaskComments(taskId) {
+  if (!supabaseClient || state.taskCommentsLoading[taskId]) return;
+  state.taskCommentsLoading[taskId] = true;
+  state.taskCommentsError[taskId] = "";
+  try {
+    const { data: rows, error } = await supabaseClient.from("task_comments").select("*").eq("task_id", taskId).order("created_at", { ascending: false }).order("id", { ascending: false });
+    if (error) throw error;
+    state.taskComments[taskId] = rows ?? [];
+  } catch (error) {
+    state.taskCommentsError[taskId] = `Comments could not load: ${error.message}`;
+  } finally {
+    state.taskCommentsLoading[taskId] = false;
+    if (state.detailTableKey === "tasks" && state.detailRecordId === taskId) renderHeroPanel();
+  }
+}
+
+function renderTaskComments(task) {
+  const taskId = task.id;
+  const comments = state.taskComments[taskId] ?? [];
+  const legacy = String(task.dependency_comment ?? task.custom_fields?.dependency_comment ?? "").trim();
+  const saving = Boolean(state.taskCommentsSaving[taskId]);
+  return `<section class="detail-linked task-comments" aria-label="Task comments">
+    <div class="detail-linked-head"><h3>Comments</h3><button type="button" class="record-action-button" data-refresh-task-comments>Refresh</button></div>
+    <form data-task-comment-form data-task-id="${escapeHtml(taskId)}" class="task-comment-form">
+      <label for="task-comment-content">Add a comment</label>
+      <textarea id="task-comment-content" name="comment" required maxlength="5000" rows="3" placeholder="What is pending from your team or the client?" ${saving ? "disabled" : ""}>${escapeHtml(state.taskCommentDrafts[taskId] ?? "")}</textarea>
+      <button class="save-button" type="submit" ${saving ? "disabled" : ""}>${saving ? "Adding…" : "Add comment"}</button>
+    </form>
+    <p class="form-message" role="status">${escapeHtml(state.taskCommentsError[taskId] ?? "")}</p>
+    <div class="task-comment-list">
+      ${state.taskCommentsLoading[taskId] ? '<p>Loading comments…</p>' : ""}
+      ${comments.map(comment => `<article class="task-comment-row"><p>${escapeHtml(comment.content)}</p><span>${escapeHtml(comment.author_label)}</span><time datetime="${escapeHtml(comment.created_at)}">${escapeHtml(taskCompletionFormatter.format(new Date(comment.created_at)))} IST</time></article>`).join("")}
+      ${legacy ? `<article class="task-comment-row task-comment-legacy"><p>${escapeHtml(legacy)}</p><span>Earlier dependency comment</span><span>Date not recorded</span></article>` : ""}
+      ${!comments.length && !legacy && !state.taskCommentsLoading[taskId] ? '<p class="detail-empty">No comments yet.</p>' : ""}
+    </div>
+  </section>`;
+}
+
+function bindTaskCommentForm(taskId) {
+  const form = el.heroPanel.querySelector("[data-task-comment-form]");
+  if (!form) return;
+  el.heroPanel.querySelector("[data-refresh-task-comments]")?.addEventListener("click", () => loadTaskComments(taskId));
+  const input = form.elements.comment;
+  input.addEventListener("input", () => { state.taskCommentDrafts[taskId] = input.value; });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (state.taskCommentsSaving[taskId] || state.taskCommentsLoading[taskId]) return;
+    const content = input.value.trim();
+    if (!content) { input.setCustomValidity("Enter a comment."); input.reportValidity(); return; }
+    input.setCustomValidity("");
+    const actor = getCurrentSidebarUser();
+    state.taskCommentsSaving[taskId] = true;
+    state.taskCommentsError[taskId] = "";
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      if (!supabaseClient) throw new Error("Database is unavailable.");
+      const { data: rows, error } = await supabaseClient.from("task_comments").insert({ task_id: taskId, content, author_label: String(actor?.name || actor?.email || "Internal user").slice(0, 180) }).select("*");
+      if (error) throw error;
+      if (!rows?.length) throw new Error("Comment was not saved.");
+      state.taskComments[taskId] = [...rows, ...(state.taskComments[taskId] ?? [])];
+      state.taskCommentDrafts[taskId] = "";
+    } catch (error) {
+      state.taskCommentDrafts[taskId] = input.value;
+      state.taskCommentsError[taskId] = `Comment could not be added: ${error.message}`;
+    } finally {
+      state.taskCommentsSaving[taskId] = false;
+      if (state.detailTableKey === "tasks" && state.detailRecordId === taskId) renderHeroPanel();
+    }
+  });
+  input.addEventListener("input", () => input.setCustomValidity(""));
+}
+
 function renderRecordDetail(table, record) {
   const detailIconTone = getDetailIconTone(table.key, record);
   const detailEyebrow = table.key === "tasks" && String(record?.parent_task ?? "").trim()
     ? "Subtasks"
     : table.title;
   const documentBody = table.key === "documents" ? String(record?.body ?? "").trim() : "";
-  const visibleFields = getVisibleFields(table);
+  const visibleFields = getVisibleFields(table).filter(field => table.key !== "tasks" || field.name !== "dependency_comment");
   const detailFields = table.key === "documents"
     ? visibleFields.filter((field) => field.name !== "body")
     : visibleFields;
@@ -4375,6 +4453,7 @@ function renderRecordDetail(table, record) {
             <p class="detail-body-copy">${escapeHtml(documentBody)}</p>
           </section>
         ` : ""}
+        ${table.key === "tasks" ? renderTaskComments(record) : ""}
         ${renderRecordSharedNotesSection(table.key, record.id)}
         <section class="detail-linked">
           <div class="detail-linked-head">
@@ -5505,7 +5584,7 @@ function getDaysUntil(dateKey) {
 
 const timingStyles = {
   late: { label: "Overdue", color: "#a12c24", soft: "#fae8e6" },
-  today: { label: "Due today", color: "#815000", soft: "#fff0cb" },
+  today: { label: "Due Today", color: "#815000", soft: "#fff0cb" },
   upcoming: { label: "Upcoming", color: "#195e91", soft: "#e1effa" },
   future: { label: "Future", color: "#565677", soft: "#ededf6" },
 };
@@ -5519,9 +5598,7 @@ function getScheduleTiming(tableKey, row) {
   if (event && days < 0 && getDateOnlyKey(row.end) >= getTodayKey()) {
     return { ...timingStyles.today, label: "Ongoing" };
   }
-  if (event && days <= 0) {
-    return days === 0 ? { ...timingStyles.today, label: "Today" } : { ...timingStyles.late, label: "Past event" };
-  }
+
   if (days < 0) return timingStyles.late;
   if (days === 0) return timingStyles.today;
   return days <= 7 ? timingStyles.upcoming : timingStyles.future;
@@ -6896,6 +6973,7 @@ function renderRecordsTable(table) {
   return `
     <div class="page-view page-view-records">
       ${table.key === "documents" ? `<div>${toolbar}${renderDocumentFilters(filters)}</div>` : toolbar}
+      ${["tasks", "events"].includes(table.key) ? `<div class="timing-legend" aria-label="Schedule colors">${Object.values(timingStyles).map(timing => `<span class="timing-label" style="color:${timing.color};background:${timing.soft}">${timing.label}</span>`).join("")}<small>Upcoming: next 7 days · Future: later · Completed tasks have no timing tag</small></div>` : ""}
       <div class="${tableWrapClass}">
         <table class="records-table">
           <thead>
@@ -7048,7 +7126,7 @@ function renderHelpPage() {
       <p>Open the <a href="?view=dashboard">Dashboard</a> for scheduled work. Choose a day with the calendar to see only its events, including events spanning several days. Select Show upcoming to return to the overview. Red marks an overdue task or a past event. Amber means today or ongoing, blue means the next seven days, and purple means later. Finished tasks have no urgency label.</p>
     </article>
     <article class="resource-entry"><h3>Update a task</h3>
-      <p>In <a href="?view=tasks">Tasks</a>, choose a status to narrow the list. Open Edit on a task, select any tasks it depends on, and use Dependency comment to record what your team or client owes. Save Task keeps the changes.</p>
+      <p>In <a href="?view=tasks">Tasks</a>, choose a status to narrow the list. Open Edit on a task, select any tasks it depends on, and use the Comments section above Linked records to add dated updates about what your team or client owes.</p>
     </article>
     <article class="resource-entry"><h3>Copy a task to another client</h3>
       <p>Choose Copy on a task row, select the destination venture and project, and assign an owner. The draft carries over the title, priority, and estimate. Review the suggested title and due date, then choose Create Task.</p>
@@ -7075,6 +7153,10 @@ function renderHeroPanel() {
     restoreDetailTreeScroll();
     ensureRecordSharedNotes(detail.table.key, detail.record.id);
     bindRecordSharedNoteActions(detail.table.key, detail.record.id);
+    if (detail.table.key === "tasks") {
+      bindTaskCommentForm(detail.record.id);
+      if (!Object.hasOwn(state.taskComments, detail.record.id) && !state.taskCommentsLoading[detail.record.id] && !state.taskCommentsError[detail.record.id]) loadTaskComments(detail.record.id);
+    }
     el.heroPanel.querySelectorAll("[data-detail-action]").forEach((button) => {
       button.addEventListener("click", async () => {
         const action = button.dataset.detailAction;
@@ -8536,7 +8618,7 @@ function openForm(key, recordId = null, draft = null) {
   state.editingRecordId = record?.id ?? null;
   state.editingUserId = null;
   el.modalTitle.textContent = `${record ? "Edit" : "Add"} ${entityLabel}`;
-  const visibleFields = getVisibleFields(table);
+  const visibleFields = getVisibleFields(table).filter(field => table.key !== "tasks" || field.name !== "dependency_comment");
   el.modalSubtitle.textContent = `${visibleFields.length} fields`;
   if (draft) el.form.replaceChildren();
   el.form.innerHTML = visibleFields.map((field) => renderField(field, record ?? draft, key)).join("");
@@ -9145,6 +9227,7 @@ function buildRecordFromForm(table) {
   const record = {};
 
   getVisibleFields(table).forEach((field) => {
+    if (table.key === "tasks" && field.name === "dependency_comment") return;
     if (field.type === "checkbox") {
       record[field.name] = el.formElement.elements[field.name].checked;
       return;

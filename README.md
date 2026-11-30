@@ -42,3 +42,9 @@ Run `npm ci`, then `npx playwright-core install chromium` once and `npm test`.
 The suite uses a temporary PostgreSQL database and local browser fixtures. It does
 not connect to the production database. Set `VCT_BASE_REF` to an earlier Git
 ref to also compare screens outside the release scope.
+
+## Task comments and schedule colors
+
+Apply `supabase/migrations/20261130133343_task_comments.sql` before deploying this frontend. Task details show append-only comments above linked records, newest first, with server timestamps displayed in IST. Earlier dependency comments remain visible without an invented date. Comments follow the existing task read permissions; the browser can only insert content, author label and task ID. It cannot update comments or supply timestamps.
+
+Schedule tags use overdue (red), due today (amber), upcoming within seven days (blue), and future beyond seven days (purple). Completed tasks have no urgency tag; ongoing events use amber.
