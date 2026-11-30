@@ -285,9 +285,9 @@ const documents = [
     });
     assert.deepEqual(timings.map(t=>t.task),['Overdue','Due Today','Upcoming','Upcoming','Future']);
     assert.deepEqual(timings.map(t=>t.event),['Overdue','Due Today','Upcoming','Upcoming','Future']);
-    assert.deepEqual(await p.locator('.timing-legend .timing-label').allTextContents(),['Overdue','Due Today','Upcoming','Future']);
+    assert.deepEqual(await p.locator('.timing-legend .timing-label').allTextContents(),['Overdue','Due Today','Upcoming','Future','Completed']);
     assert.equal(await p.evaluate(() => getScheduleTiming('tasks',{due_date:getTodayKey(),status:'Done'})),null);
-    assert.match(await p.locator('tr[data-record-id="parent"] td').nth(columns.indexOf('Due date')).innerText(), /Overdue/);
+    assert.match(await p.locator('tr[data-record-id="parent"] td').nth(columns.indexOf('Due date')).innerText(), /Completed/);
     const finishedLabels = await p.evaluate(() => {
       return ['Done','Completed','Cancelled','To-Do'].flatMap(status => [-1,0,1,8].map(offset => {
         const d = new Date(getTodayKey() + 'T12:00:00'); d.setDate(d.getDate()+offset);
@@ -296,7 +296,8 @@ const documents = [
         return div.querySelector('.timing-label')?.textContent;
       }));
     });
-    assert.deepEqual(finishedLabels, Array(4).fill(['Overdue','Due Today','Upcoming','Future']).flat());
+    assert.deepEqual(finishedLabels, [...Array(8).fill('Completed'), ...Array(2).fill(['Overdue','Due Today','Upcoming','Future']).flat()]);
+    assert.equal(await p.locator('tr[data-record-id="parent"] .timing-label').evaluate(el => getComputedStyle(el).color), 'rgb(22, 101, 52)');
     console.log('All task due dates tagged across completed, cancelled and active statuses; dashboard excludes finished tasks.');
     console.log('Comment history, legacy retention, task isolation, save failure, reload and all timing boundaries passed.');
     // Carry a cancelled task draft into unrelated record views.
