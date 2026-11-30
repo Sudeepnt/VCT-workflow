@@ -398,7 +398,7 @@ const documents = [
     assert.ok(await p.getByText(/Give your workspace administrator/).isVisible());
     console.log('Project archive/status, combined document filters, News and Help passed.');
     await nav(p,'dashboard');
-    const choose=p.getByRole('button',{name:'Choose a day to view its events'});
+    const choose=p.getByRole('button',{name:'Choose a day to view events, tasks and projects'});
     const pick=async date=>{
       await choose.click();
       const picker=p.locator('.dashboard-date-picker');
@@ -409,9 +409,17 @@ const documents = [
     await pick(day(-3));
     assert.deepEqual(await p.locator('.attention-card-title').allTextContents(),['Past review','Workshop']);
     await pick(day(-2));
-    assert.deepEqual(await p.locator('.attention-card-title').allTextContents(),['Workshop']);
+    assert.deepEqual(await p.locator('.attention-group-events .attention-card-title').allTextContents(),['Workshop']);
+    assert.deepEqual(await p.locator('.attention-group-tasks .attention-card-title').allTextContents(),['Review accounts']);
+    await pick(day(1));
+    assert.deepEqual(await p.locator('.attention-group-projects .attention-card-title').allTextContents(),['Monthly work']);
+    assert.deepEqual(await p.locator('.attention-group-events .attention-card-title').allTextContents(),['Client call']);
+    assert.equal(await p.locator('.attention-group-tasks .attention-card-title').count(),0);
+    await pick(day(8));
+    assert.deepEqual(await p.locator('.attention-group-projects .attention-card-title').allTextContents(),['Monthly work']);
+    assert.deepEqual(await p.locator('.attention-group-tasks .attention-card-title').allTextContents(),['Check files']);
     await pick(day(-12));
-    assert.equal(await p.locator('.attention-empty').innerText(),'No events scheduled for this day.');
+    assert.deepEqual(await p.locator('.attention-empty').allTextContents(),['No events scheduled for this day.','No tasks scheduled for this day.','No projects scheduled for this day.']);
     await p.getByRole('button',{name:'Show upcoming'}).click();
     assert.ok(await p.locator('#hero-panel').getByText('Client call',{exact:true}).isVisible());
     assert.ok(await p.getByText('Upcoming Tasks',{exact:true}).isVisible());

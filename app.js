@@ -5661,7 +5661,8 @@ function getDashboardAttentionItems(selectedDate = "") {
   const items = [];
 
   data.projects.forEach((project) => {
-    if (selectedDate || !project.target_date || !["Active", "Blocked", "On-Hold"].includes(project.status)) return;
+    if (!project.target_date || isRecordArchived(project)) return;
+    if (selectedDate ? getDateOnlyKey(project.target_date) !== selectedDate : !["Active", "Blocked", "On-Hold"].includes(project.status)) return;
     const linked = getProjectLinkedSummary(project.name);
     items.push({
       tableKey: "projects",
@@ -5684,8 +5685,8 @@ function getDashboardAttentionItems(selectedDate = "") {
   });
 
   data.tasks.forEach((task) => {
-    if (selectedDate) return;
-    const timing = getScheduleTiming("tasks", task);
+    if (isRecordArchived(task) || (selectedDate && getDateOnlyKey(task.due_date) !== selectedDate)) return;
+    const timing = getScheduleTiming("tasks", task, { includeFinished: Boolean(selectedDate) });
     if (!timing) return;
     const linked = getTaskLinkedSummary(task);
     items.push({
@@ -5754,7 +5755,7 @@ function renderDashboardAttention() {
       <circle cx="5" cy="18" r="1"></circle>
     </svg>
   `;
-  const sections = selectedDate ? [{ key: "events", title: "Events" }] : [
+  const sections = selectedDate ? [{ key: "events", title: "Events" }, { key: "tasks", title: "Tasks" }, { key: "projects", title: "Projects" }] : [
     { key: "events", title: "Upcoming Events" },
     { key: "tasks", title: "Upcoming Tasks" },
     { key: "projects", title: "Upcoming Projects" },
@@ -5770,7 +5771,7 @@ function renderDashboardAttention() {
             value: selectedDate || getTodayKey(),
             className: "dashboard-date-picker",
             dataAttributes: "data-dashboard-event-date",
-            ariaLabel: "Choose a day to view its events",
+            ariaLabel: "Choose a day to view events, tasks and projects",
           })}
           ${selectedDate ? '<button class="record-action-button" type="button" data-dashboard-upcoming>Show upcoming</button>' : ""}
           <div class="attention-chip attention-count">
@@ -5824,7 +5825,7 @@ function renderDashboardAttention() {
                     </div>
                   </button>
                 `;
-                }).join("") : `<div class="attention-empty">${selectedDate ? "No events scheduled for this day." : `No ${escapeHtml(section.title.toLowerCase())}.`}</div>`}
+                }).join("") : `<div class="attention-empty">${selectedDate ? `No ${escapeHtml(section.title.toLowerCase())} scheduled for this day.` : `No ${escapeHtml(section.title.toLowerCase())}.`}</div>`}
               </div>
             </section>
           `;
@@ -7123,7 +7124,7 @@ function renderNewsPage() {
 function renderHelpPage() {
   return `<section class="resource-page"><h2>Help &amp; Support</h2>
     <article class="resource-entry"><h3>Review upcoming work</h3>
-      <p>Open the <a href="?view=dashboard">Dashboard</a> for scheduled work. Choose a day with the calendar to see only its events, including events spanning several days. Select Show upcoming to return to the overview. Red marks an overdue task or a past event. Amber means today or ongoing, blue means the next seven days, and purple means later. Every due date in the Tasks list has a date tag, including completed tasks.</p>
+      <p>Open the <a href="?view=dashboard">Dashboard</a> for scheduled work. Choose a day with the calendar to see events, tasks due that day, and projects with that target date. Events spanning several days appear on each day. Select Show upcoming to return to the overview. Red marks an overdue task or a past event. Amber means today or ongoing, blue means the next seven days, and purple means later. Every due date in the Tasks list has a date tag, including completed tasks.</p>
     </article>
     <article class="resource-entry"><h3>Update a task</h3>
       <p>In <a href="?view=tasks">Tasks</a>, choose a status to narrow the list. Open Edit on a task, select any tasks it depends on, and use the Comments section above Linked records to add dated updates about what your team or client owes.</p>
