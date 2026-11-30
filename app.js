@@ -5589,9 +5589,9 @@ const timingStyles = {
   future: { label: "Future", color: "#565677", soft: "#ededf6" },
 };
 
-function getScheduleTiming(tableKey, row) {
+function getScheduleTiming(tableKey, row, { includeFinished = false } = {}) {
   const event = tableKey === "events";
-  if (!event && /^(done|completed|cancell?ed)$/i.test(String(row.status ?? "").trim())) return null;
+  if (!event && !includeFinished && /^(done|completed|cancell?ed)$/i.test(String(row.status ?? "").trim())) return null;
   const date = getDateOnlyKey(event ? (row.start || row.date) : row.due_date);
   const days = getDaysUntil(date);
   if (days == null) return null;
@@ -6400,7 +6400,7 @@ function formatCell(tableKey, column, row) {
 function renderCellMarkup(tableKey, column, row) {
   const value = formatCell(tableKey, column, row);
   if ((tableKey === "tasks" && column === "due_date") || (tableKey === "events" && column === "start")) {
-    const timing = getScheduleTiming(tableKey, row);
+    const timing = getScheduleTiming(tableKey, row, { includeFinished: true });
     const date = tableKey === "events" && !row.start && row.date ? formatDashboardDate(row.date) : value;
     return timing ? `${escapeHtml(date)} <span class="timing-label" style="color:${timing.color};background:${timing.soft}">${timing.label}</span>` : escapeHtml(date);
   }
@@ -6973,7 +6973,7 @@ function renderRecordsTable(table) {
   return `
     <div class="page-view page-view-records">
       ${table.key === "documents" ? `<div>${toolbar}${renderDocumentFilters(filters)}</div>` : toolbar}
-      ${["tasks", "events"].includes(table.key) ? `<div class="timing-legend" aria-label="Schedule colors">${Object.values(timingStyles).map(timing => `<span class="timing-label" style="color:${timing.color};background:${timing.soft}">${timing.label}</span>`).join("")}<small>Upcoming: next 7 days · Future: later · Completed tasks have no timing tag</small></div>` : ""}
+      ${["tasks", "events"].includes(table.key) ? `<div class="timing-legend" aria-label="Schedule colors">${Object.values(timingStyles).map(timing => `<span class="timing-label" style="color:${timing.color};background:${timing.soft}">${timing.label}</span>`).join("")}<small>Upcoming: next 7 days · Future: later · Every due date is tagged</small></div>` : ""}
       <div class="${tableWrapClass}">
         <table class="records-table">
           <thead>
@@ -7123,7 +7123,7 @@ function renderNewsPage() {
 function renderHelpPage() {
   return `<section class="resource-page"><h2>Help &amp; Support</h2>
     <article class="resource-entry"><h3>Review upcoming work</h3>
-      <p>Open the <a href="?view=dashboard">Dashboard</a> for scheduled work. Choose a day with the calendar to see only its events, including events spanning several days. Select Show upcoming to return to the overview. Red marks an overdue task or a past event. Amber means today or ongoing, blue means the next seven days, and purple means later. Finished tasks have no urgency label.</p>
+      <p>Open the <a href="?view=dashboard">Dashboard</a> for scheduled work. Choose a day with the calendar to see only its events, including events spanning several days. Select Show upcoming to return to the overview. Red marks an overdue task or a past event. Amber means today or ongoing, blue means the next seven days, and purple means later. Every due date in the Tasks list has a date tag, including completed tasks.</p>
     </article>
     <article class="resource-entry"><h3>Update a task</h3>
       <p>In <a href="?view=tasks">Tasks</a>, choose a status to narrow the list. Open Edit on a task, select any tasks it depends on, and use the Comments section above Linked records to add dated updates about what your team or client owes.</p>
